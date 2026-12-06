@@ -17,6 +17,7 @@ from relay.sources import detect_source_url
 MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024
 PARSER_VERSION = "chatgpt-copied-transcript-v1"
 _ROLE_LINE = re.compile(r"^(You said:|ChatGPT said:)\s*$")
+_GENERIC_ROLE_LINE = re.compile(r"^(User|Assistant):\s*$", re.IGNORECASE)
 
 
 class ChatGPTTranscriptError(ValueError):
@@ -83,6 +84,76 @@ def parse_chatgpt_transcript(data: bytes) -> NormalizedConversation:
     return NormalizedConversation(title=None, messages=tuple(messages))
 
 
+def parse_labeled_transcript(data: bytes) -> NormalizedConversation:
+    """Parse a provider-neutral transcript using standalone User:/Assistant: labels."""
+    if len(data) > MAX_TRANSCRIPT_BYTES:
+        raise ChatGPTTranscriptError("Transcript exceeds the 10 MiB import limit.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ChatGPTTranscriptError("Transcript must be a UTF-8 text file.") from exc
+
+    messages: list[NormalizedMessage] = []
+    role: str | None = None
+    chunks: list[str] = []
+
+    def finish() -> None:
+        nonlocal chunks
+        content = "\n".join(chunks).strip()
+        if role is not None and content:
+            messages.append(NormalizedMessage(
+                role=role, content=content, sequence=len(messages),
+                metadata={"source_format": "provider_labeled_copied_transcript"},
+            ))
+        chunks = []
+
+    for line in text.splitlines():
+        match = _GENERIC_ROLE_LINE.fullmatch(line.strip())
+        if match:
+            finish()
+            role = "user" if match.group(1).lower() == "user" else "assistant"
+        elif role is not None:
+            chunks.append(line)
+        elif line.strip():
+            raise ChatGPTTranscriptError(
+                "Transcript must begin with a standalone 'User:' or 'Assistant:' line."
+            )
+    finish()
+    if not messages:
+        raise ChatGPTTranscriptError("Transcript contains no non-empty user or assistant messages.")
+    return NormalizedConversation(title=None, messages=tuple(messages))
+
+
+def import_labeled_transcript_data(
+    data: bytes, source_url: str, session: Session, project: Project
+) -> TranscriptImportStats:
+    """Import an explicitly role-labeled copy associated with any recognized share URL."""
+    match = detect_source_url(source_url.strip())
+    if match is None:
+        raise ChatGPTTranscriptError(
+            "Source URL must be a recognized HTTPS ChatGPT, Claude, or Gemini share link."
+        )
+    normalized = parse_labeled_transcript(data)
+    return _persist_transcript(
+        normalized, source_url.strip(), match.platform, session, project,
+        parser_version="provider-copied-transcript-v1",
+    )
+
+
+def import_labeled_transcript(
+    path: Path, source_url: str, session: Session, project: Project
+) -> TranscriptImportStats:
+    if not path.is_file():
+        raise ChatGPTTranscriptError("Transcript path must point to a local file.")
+    try:
+        if path.stat().st_size > MAX_TRANSCRIPT_BYTES:
+            raise ChatGPTTranscriptError("Transcript exceeds the 10 MiB import limit.")
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ChatGPTTranscriptError(f"Could not read transcript file: {exc}") from exc
+    return import_labeled_transcript_data(data, source_url, session, project)
+
+
 def import_chatgpt_transcript(
     path: Path, source_url: str, session: Session, project: Project
 ) -> TranscriptImportStats:
@@ -110,6 +181,16 @@ def import_chatgpt_transcript_data(
     if match is None or match.platform != "chatgpt":
         raise ChatGPTTranscriptError("Source URL must be a recognized HTTPS ChatGPT share link.")
     normalized = parse_chatgpt_transcript(data)
+    return _persist_transcript(
+        normalized, source_url.strip(), "chatgpt", session, project,
+        parser_version=PARSER_VERSION,
+    )
+
+
+def _persist_transcript(
+    normalized: NormalizedConversation, cleaned_url: str, platform: str,
+    session: Session, project: Project, parser_version: str,
+) -> TranscriptImportStats:
     digest_payload = {
         "title": normalized.title,
         "messages": [
@@ -120,7 +201,6 @@ def import_chatgpt_transcript_data(
     content_hash = hashlib.sha256(
         json.dumps(digest_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    cleaned_url = source_url.strip()
     source = session.scalar(
         select(ConversationSource).where(
             ConversationSource.project_id == project.id,
@@ -130,7 +210,7 @@ def import_chatgpt_transcript_data(
     if source is None:
         source = ConversationSource(
             project_id=project.id,
-            platform="chatgpt",
+            platform=platform,
             source_url=cleaned_url,
         )
         session.add(source)
@@ -140,7 +220,7 @@ def import_chatgpt_transcript_data(
         select(Conversation).where(Conversation.source_id == source.id)
     )
     _conversation, changed = persist_normalized_conversation(
-        session, source, normalized, content_hash, parser_version=PARSER_VERSION
+        session, source, normalized, content_hash, parser_version=parser_version
     )
     if not changed:
         return TranscriptImportStats(0, 0, 1, 0)
