@@ -110,8 +110,10 @@ early CLI foundation, not a validated continuity product.
   OpenAI, Hugging Face, or OpenRouter model after `--confirm-external`. It
   requires the
   matching local environment token, validates strict structured output, accepts
-  only exact excerpts with message IDs from the same batch, and saves only
-  reviewable proposals. Hugging Face mode pins a live provider currently marked
+  only exact source excerpts with message IDs from the same batch (allowing
+  whitespace differences and storing the original source text). Invalid
+  individual candidates are skipped and counted, while valid candidates from
+  the same response are retained. It saves only reviewable proposals. Hugging Face mode pins a live provider currently marked
   free with structured-output support and refuses paid fallback; free availability
   is not guaranteed. Automated tests mock all provider paths; no live model call
   has been made.

@@ -862,6 +862,10 @@ def extract_memory_llm(
         f"{result.messages_scanned} new message(s) in {result.batches} batch(es)."
     )
     typer.echo(f"Proposed {len(result.proposals)} evidence-checked item(s); none were accepted automatically.")
+    if result.rejected_items:
+        typer.echo(
+            f"Skipped {result.rejected_items} model item(s) with invalid fields or source citations."
+        )
     for item in result.proposals:
         typer.echo(f"{item.kind} [{item.id}]: {item.content}")
 

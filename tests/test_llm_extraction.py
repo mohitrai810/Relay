@@ -74,7 +74,8 @@ def test_llm_candidates_must_quote_a_known_message_exactly(llm_db):
         "content": "Keep TLS certificate verification enabled.",
         "source_message_id": user.id,
     }]})
-    parsed = _validated_items(valid, [_Message(user.id, "user", user.content)])
+    parsed, rejected = _validated_items(valid, [_Message(user.id, "user", user.content)])
+    assert rejected == 0
     assert parsed == [{
         "kind": "constraint",
         "content": user.content,
@@ -86,8 +87,44 @@ def test_llm_candidates_must_quote_a_known_message_exactly(llm_db):
         "content": "Turn off TLS certificate verification.",
         "source_message_id": user.id,
     }]})
-    with pytest.raises(LLMExtractionError, match="exact source excerpt"):
-        _validated_items(invented, [_Message(user.id, "user", user.content)])
+    parsed, rejected = _validated_items(invented, [_Message(user.id, "user", user.content)])
+    assert parsed == []
+    assert rejected == 1
+
+
+def test_llm_citation_whitespace_is_normalized_but_original_excerpt_is_saved():
+    source = _Message("message-1", "user", "Keep TLS\r\ncertificate   verification enabled.")
+    raw = json.dumps({"items": [{
+        "kind": "constraint",
+        "content": "Keep TLS certificate verification enabled.",
+        "source_message_id": source.id,
+    }]})
+
+    parsed, rejected = _validated_items(raw, [source])
+
+    assert rejected == 0
+    assert parsed[0]["content"] == source.content
+
+
+def test_llm_invalid_candidate_does_not_discard_valid_candidates(llm_db):
+    _session, _project, user, _assistant = llm_db
+    raw = json.dumps({"items": [
+        {
+            "kind": "constraint",
+            "content": user.content,
+            "source_message_id": user.id,
+        },
+        {
+            "kind": "constraint",
+            "content": "Turn off TLS certificate verification.",
+            "source_message_id": user.id,
+        },
+    ]})
+
+    parsed, rejected = _validated_items(raw, [_Message(user.id, "user", user.content)])
+
+    assert [item["content"] for item in parsed] == [user.content]
+    assert rejected == 1
 
 
 def test_malformed_json_is_rejected_without_echoing_model_output():
@@ -309,11 +346,18 @@ def test_llm_extraction_saves_proposals_with_evidence_and_is_idempotent(llm_db):
 
     def fake_completion(provider, model, token, payload):
         seen.append((provider, model, token, json.loads(payload)))
-        return json.dumps({"items": [{
-            "kind": "constraint",
-            "content": user.content,
-            "source_message_id": user.id,
-        }]})
+        return json.dumps({"items": [
+            {
+                "kind": "constraint",
+                "content": user.content,
+                "source_message_id": user.id,
+            },
+            {
+                "kind": "constraint",
+                "content": "Turn off TLS certificate verification.",
+                "source_message_id": user.id,
+            },
+        ]})
 
     first = extract_llm_proposals(
         session,
@@ -328,6 +372,7 @@ def test_llm_extraction_saves_proposals_with_evidence_and_is_idempotent(llm_db):
     assert first.proposals[0].status == "proposed"
     assert first.proposals[0].user_confirmed is False
     assert first.proposals[0].evidence_message_id == user.id
+    assert first.rejected_items == 1
     assert seen[0][0:3] == ("openai", "gpt-test", "test-token")
     assert len(session.scalars(select(ExtractionScan)).all()) == 1
     assert session.get(ConversationMessage, assistant.id) is not None
@@ -431,6 +476,7 @@ def test_llm_evaluator_scores_mocked_provider_output(tmp_path):
     assert scores.false_positives == ()
     assert scores.false_negatives == ()
     assert scores.precision == scores.recall == 1.0
+    assert scores.rejected_items == 0
 
 
 def test_openrouter_fixture_evaluation_uses_openrouter_free_router(tmp_path):
@@ -465,3 +511,4 @@ def test_openrouter_fixture_evaluation_uses_openrouter_free_router(tmp_path):
     assert calls == [("openrouter", "openrouter/free", "router-test-token")]
     assert scores.true_positives == 1
     assert scores.precision == scores.recall == 1.0
+    assert scores.rejected_items == 0
