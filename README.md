@@ -70,6 +70,11 @@ Run `python -m tools.evaluate_comparison study/cases` to aggregate all labeled
 case JSON files in a directory. Keep real conversations and study outputs out
 of Git.
 
+See [the beta validation protocol](docs/BETA_VALIDATION_PROTOCOL.md) for the
+participant workflow and [the dated competitor research snapshot](docs/COMPETITIVE_RESEARCH_2026-12-06.md)
+for public-material findings and a repeatable hands-on teardown plan. The
+competitor snapshot is desk research, not hands-on product validation.
+
 ## CLI
 
 ```powershell

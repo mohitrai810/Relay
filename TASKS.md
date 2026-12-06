@@ -136,6 +136,13 @@ early CLI foundation, not a validated continuity product.
   an A/B blinded review packet with a separate answer key, or merges collected
   continuation ratings back into the labeled fixture. Generated study data
   belongs outside Git.
+- `docs/BETA_VALIDATION_PROTOCOL.md` documents private-data rules, the
+  participant workflow, paired 4,000-token comparisons, proposed success
+  measures, and commands for the existing blinded-study tooling. It prepares
+  the beta; it does not count as recruiting participants or completing it.
+- `docs/COMPETITIVE_RESEARCH_2026-12-06.md` records a dated review of five
+  competitors' public materials and a same-project teardown protocol. It is
+  desk research, not hands-on testing or a verified feature audit.
 - README documents implemented features and important security boundaries.
 
 ## Next work
@@ -155,13 +162,14 @@ early CLI foundation, not a validated continuity product.
    scored 1 TP, 0 FP, 0 FN for the user-reported SSL failure. This is one case,
    not a general accuracy result; the full conversation and labels remain under
    local app data, outside Git.
-4. Run a beta with 5–10 developers; compare handoffs with conventional summaries
-   at equal budgets and measure decision recall, false-completion rate, and
-   continuation quality.
+4. Run the documented beta with 5–10 developers; compare handoffs with
+   conventional summaries at equal budgets and measure decision recall,
+   false-completion rate, and continuation quality.
 5. Add a configured, schema-validated model extractor only after the fixture is
    strong enough to measure; all model results must remain reviewable proposals.
-6. Evaluate BM25 handoff retrieval against larger labeled real-project sets;
-   current ranking is lexical and needs broader evidence before product claims.
+6. Run the documented hands-on competitor teardown and evaluate BM25 retrieval
+   against larger labeled real-project sets; current ranking is lexical and
+   needs broader evidence before product claims.
    Tokenizer mode measures content tokens but excludes provider framing.
 
 Never disable TLS verification or bypass authentication, private access
