@@ -57,7 +57,9 @@ can instead pass a model ID ending in `:free`; Relay refuses IDs that do not
 indicate free mode. `relay memory models --provider openrouter` lists
 currently zero-price `:free` chat models that advertise structured-output
 support. Relay enables OpenRouter's JSON response-healing plugin and still
-validates every response locally against its schema and source citations.
+validates every response locally against its schema and source citations. It
+uses low reasoning effort with a bounded 4,096-token completion budget to leave
+room for the final JSON on reasoning models.
 Availability and rate limits can change; no paid fallback is allowed.
 The request is sent to OpenRouter and its selected model provider, so review
 that provider's data-handling terms before sending private conversation text.

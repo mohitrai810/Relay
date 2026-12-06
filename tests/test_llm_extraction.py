@@ -241,6 +241,11 @@ def test_openai_and_huggingface_requests_use_strict_json_schema(monkeypatch):
         if provider == "openrouter":
             assert payload["provider"] == {"require_parameters": True}
             assert payload["plugins"] == [{"id": "response-healing"}]
+            assert payload["max_completion_tokens"] == 4096
+            assert payload["reasoning"] == {"effort": "low"}
+            assert "max_tokens" not in payload
+        else:
+            assert payload["max_tokens"] == 1600
 
 
 @pytest.mark.parametrize("content", [

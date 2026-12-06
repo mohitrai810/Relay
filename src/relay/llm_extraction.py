@@ -29,6 +29,7 @@ MAX_BATCH_CHARACTERS = 24_000
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_MODEL_CATALOG_BYTES = 8_000_000
 REQUEST_TIMEOUT_SECONDS = 35
+OPENROUTER_COMPLETION_TOKEN_LIMIT = 4096
 _MODEL_ID = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SYSTEM_PROMPT = (
     "Extract only durable project decisions, constraints, tasks, failures, claims, "
@@ -304,7 +305,14 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
                 {"role": "user", "content": user_payload},
             ],
             "temperature": 0,
-            "max_tokens": 1600,
+            **(
+                {
+                    "max_completion_tokens": OPENROUTER_COMPLETION_TOKEN_LIMIT,
+                    "reasoning": {"effort": "low"},
+                }
+                if provider == "openrouter"
+                else {"max_tokens": 1600}
+            ),
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
