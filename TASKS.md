@@ -60,6 +60,9 @@ early CLI foundation, not a validated continuity product.
   `ChatGPT said:` role separators, associates the share URL, and leaves absent
   provider IDs and timestamps unknown. It does not execute page scripts or
   retain the input file.
+- `relay conversation import-chatgpt-transcript - ...` reads a copied transcript
+  from standard input, allowing PowerShell clipboard piping without a temporary
+  transcript file. The same 10 MiB limit and role validation apply.
 - The `memory` commands store user-confirmed statements as accepted and
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the

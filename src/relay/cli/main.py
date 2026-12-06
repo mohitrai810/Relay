@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import re
+import sys
 
 import typer
 from sqlalchemy import and_, delete, func, select
@@ -10,7 +11,12 @@ from sqlalchemy.exc import IntegrityError
 from relay.database import get_session_factory, initialize_database
 from relay.compiler import compile_handoff
 from relay.chatgpt_export import ChatGPTExportError, import_chatgpt_export
-from relay.chatgpt_transcript import ChatGPTTranscriptError, import_chatgpt_transcript
+from relay.chatgpt_transcript import (
+    MAX_TRANSCRIPT_BYTES,
+    ChatGPTTranscriptError,
+    import_chatgpt_transcript,
+    import_chatgpt_transcript_data,
+)
 from relay.fetcher import FetchError, fetch_shared_page
 from relay.models import (
     Conversation,
@@ -479,11 +485,11 @@ def import_chatgpt_json(
 
 @conversation_app.command("import-chatgpt-transcript")
 def import_chatgpt_transcript_text(
-    path: Path,
+    path: str,
     source_url: str = typer.Option(..., "--source-url", help="The ChatGPT share URL for provenance."),
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
-    """Import a UTF-8 text transcript copied from a rendered ChatGPT share page."""
+    """Import a copied transcript file, or read UTF-8 text from stdin when PATH is '-'."""
     initialize_database()
     Session = get_session_factory()
     with Session() as session:
@@ -491,7 +497,13 @@ def import_chatgpt_transcript_text(
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
         try:
-            stats = import_chatgpt_transcript(Path(path), source_url, session, target)
+            if path == "-":
+                stdin_text = sys.stdin.read(MAX_TRANSCRIPT_BYTES + 1)
+                stats = import_chatgpt_transcript_data(
+                    stdin_text.encode("utf-8"), source_url, session, target
+                )
+            else:
+                stats = import_chatgpt_transcript(Path(path), source_url, session, target)
             session.commit()
         except ChatGPTTranscriptError as exc:
             session.rollback()

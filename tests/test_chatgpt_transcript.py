@@ -78,6 +78,29 @@ def test_cli_import_is_idempotent_and_reuses_saved_share_source(tmp_path, monkey
     assert "3 messages" in shown.output
 
 
+def test_cli_import_reads_transcript_from_stdin_without_temp_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    url = "https://chatgpt.com/share/clipboard-example"
+    runner = CliRunner()
+
+    assert runner.invoke(app, ["project", "create", "Clipboard import"]).exit_code == 0
+    result = runner.invoke(
+        app,
+        [
+            "conversation", "import-chatgpt-transcript", "-",
+            "--source-url", url,
+            "--project", "Clipboard import",
+        ],
+        input=SAMPLE.decode("utf-8"),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "1 new, 0 updated, 0 unchanged conversations; 3 messages written" in result.output
+    shown = runner.invoke(app, ["conversation", "list", "--project", "Clipboard import"])
+    assert shown.exit_code == 0, shown.output
+    assert "3 messages" in shown.output
+
+
 def test_import_rejects_non_chatgpt_source_url(tmp_path):
     from relay.chatgpt_transcript import import_chatgpt_transcript
 
