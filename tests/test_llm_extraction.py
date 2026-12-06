@@ -257,6 +257,35 @@ def test_openrouter_normalizes_text_blocks_and_parsed_json(monkeypatch, content)
     assert _complete_chat("openrouter", "openrouter/free", "test-token", "[]") == '{"items": []}'
 
 
+def test_openrouter_uses_parsed_field_when_content_is_empty(monkeypatch):
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda *_args, **_kwargs: {"choices": [{"message": {
+            "content": None, "parsed": {"items": []},
+        }}]},
+    )
+
+    assert _complete_chat("openrouter", "openrouter/free", "test-token", "[]") == '{"items": []}'
+
+
+def test_openrouter_empty_response_reports_safe_model_diagnostics(monkeypatch):
+    raw_prompt = "private conversation text"
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda *_args, **_kwargs: {
+            "model": "baidu/ernie-5.5-flash-preview:free",
+            "choices": [{"finish_reason": "length", "message": {
+                "content": None, "reasoning": raw_prompt,
+            }}],
+        },
+    )
+
+    with pytest.raises(LLMExtractionError, match="finish_reason: length") as error:
+        _complete_chat("openrouter", "openrouter/free", "test-token", raw_prompt)
+    assert "baidu/ernie-5.5-flash-preview:free" in str(error.value)
+    assert raw_prompt not in str(error.value)
+
+
 def test_openrouter_rejects_non_text_content_blocks(monkeypatch):
     monkeypatch.setattr(
         "relay.llm_extraction._http_json",

@@ -319,9 +319,38 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
     )
     choices = response.get("choices")
     try:
-        content = choices[0]["message"]["content"]
+        choice = choices[0]
     except (TypeError, IndexError, KeyError) as exc:
         raise LLMExtractionError("Model provider returned no chat-completion text.") from exc
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        raise LLMExtractionError("Model provider returned an invalid chat-completion choice.")
+    message = choice["message"]
+    content = message.get("content")
+    if content is None or content == "":
+        parsed = message.get("parsed")
+        if isinstance(parsed, dict):
+            return json.dumps(parsed, ensure_ascii=False)
+        actual_model = response.get("model")
+        if not isinstance(actual_model, str) or not re.fullmatch(
+            r"[A-Za-z0-9_./:-]{1,160}", actual_model
+        ):
+            actual_model = None
+        finish_reason = choice.get("finish_reason")
+        if finish_reason not in {"length", "stop", "content_filter", "tool_calls", "error"}:
+            finish_reason = None
+        details = []
+        if actual_model:
+            details.append(f"served model: {actual_model}")
+        if finish_reason:
+            details.append(f"finish_reason: {finish_reason}")
+        if message.get("refusal"):
+            details.append("the model refused the request")
+        detail_text = f" ({'; '.join(details)})" if details else ""
+        raise LLMExtractionError(
+            "OpenRouter returned no final text for extraction" + detail_text + ". "
+            "Try a specific free structured-output model from 'relay memory models --provider openrouter' "
+            "with --model <owner/name:free>. Raw response text is intentionally not shown."
+        )
     return _completion_text(content)
 
 
