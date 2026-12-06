@@ -95,6 +95,12 @@ early CLI foundation, not a validated continuity product.
 - `python -m tools.evaluate_handoff` checks a synthetic 4,000-token task handoff
   for required constraints, relevant failures, proposed/superseded exclusion,
   false inclusions, and approximate size. The current fixture is not a user study.
+- `python -m tools.evaluate_comparison <fixture.json>` compares a conventional
+  summary and Relay handoff against the same labeled task and budget. It reports
+  critical-item recall, unsupported completion claims, evidence-reference
+  validity, approximate budget use, and an optional human continuation rating.
+  Its checked-in fixture is synthetic; real histories and participant ratings
+  are still needed for phase validation.
 - README documents implemented features and important security boundaries.
 
 ## Next work
