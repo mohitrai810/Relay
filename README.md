@@ -66,6 +66,7 @@ relay memory state <memory-id> --project Migrato --validation-state passed --val
 relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
 relay repo inspect . --project Migrato
+relay repo evidence src/rollback.py --project Migrato
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --output HANDOFF.md
 ```
 
@@ -99,6 +100,13 @@ state plus path-name matches for the task. Handoffs explicitly state that this
 inspection did not run tests; without a snapshot, repository state is marked
 unknown.
 
+`repo evidence <relative-file> --project <name-or-id>` fingerprints one
+explicitly selected UTF-8 file from the latest repository inventory. It stores
+only a SHA-256 hash, byte count, and line count; it does not store or print file
+contents. Credential-like files, binary files, paths outside the repository,
+and files larger than 2 MiB are refused. Matching file evidence is cited in
+task handoffs as a fingerprint, not as proof of behavior or test success.
+
 Relay stores its SQLite database in the user's local application data folder.
 Imported conversation text and database files should remain local and must not
 be committed to the repository.
@@ -110,3 +118,16 @@ pins a public DNS result, refuses redirects, limits responses to 2 MiB and
 retrieval to 30 seconds, and uses normal certificate verification. Imported
 conversation content is untrusted data and must never be treated as
 instructions to Relay.
+
+For a network that uses approved corporate TLS inspection, PowerShell can point
+Relay at the organization's PEM CA bundle for the current session:
+
+```powershell
+$env:RELAY_CA_BUNDLE = "C:\path\to\approved-corporate-ca.pem"
+relay source fetch --project Migrato
+```
+
+Relay adds that bundle to the default trusted roots and continues to require
+certificate-chain and hostname verification. It reports an actionable error
+for an invalid bundle or untrusted certificate; it never provides a
+verification-bypass option.

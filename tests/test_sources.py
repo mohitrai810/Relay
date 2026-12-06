@@ -1,4 +1,5 @@
 import hashlib
+import ssl
 import socket
 from pathlib import Path
 
@@ -8,7 +9,12 @@ from typer.testing import CliRunner
 
 from relay.cli.main import app
 from relay.database import get_session_factory, initialize_database
-from relay.fetcher import FetchError, _resolve_public_addresses, fetch_shared_page
+from relay.fetcher import (
+    FetchError,
+    _create_ssl_context,
+    _resolve_public_addresses,
+    fetch_shared_page,
+)
 from relay.models import Conversation, ConversationSource, SourceSnapshot
 from relay.sources import detect_source_url
 
@@ -61,6 +67,66 @@ def test_fetch_refuses_unrecognized_urls_before_network_access(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", unexpected_dns)
     with pytest.raises(FetchError, match="not a recognized"):
         fetch_shared_page("http://127.0.0.1/admin")
+
+
+def test_default_tls_context_keeps_certificate_and_hostname_verification_enabled(monkeypatch):
+    monkeypatch.delenv("RELAY_CA_BUNDLE", raising=False)
+
+    context = _create_ssl_context()
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_configured_ca_bundle_is_added_without_disabling_verification(monkeypatch):
+    calls = []
+
+    class Context:
+        verify_mode = ssl.CERT_REQUIRED
+        check_hostname = True
+
+        def load_verify_locations(self, *, cafile):
+            calls.append(cafile)
+
+    context = Context()
+    monkeypatch.setattr("relay.fetcher.ssl.create_default_context", lambda: context)
+    monkeypatch.setenv("RELAY_CA_BUNDLE", "C:/approved/corporate-root.pem")
+
+    assert _create_ssl_context() is context
+    assert calls == ["C:/approved/corporate-root.pem"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_invalid_ca_bundle_fails_with_actionable_configuration_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("RELAY_CA_BUNDLE", str(tmp_path / "missing.pem"))
+
+    with pytest.raises(FetchError, match="readable PEM certificate bundle"):
+        _create_ssl_context()
+
+
+def test_certificate_verification_error_suggests_ca_configuration(monkeypatch):
+    class FailingConnection:
+        sock = None
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            raise ssl.SSLCertVerificationError("certificate verify failed")
+
+        def close(self):
+            pass
+
+    monkeypatch.delenv("RELAY_CA_BUNDLE", raising=False)
+    monkeypatch.setattr(
+        "relay.fetcher._resolve_public_addresses",
+        lambda *args: [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, ("8.8.8.8", 443))],
+    )
+    monkeypatch.setattr("relay.fetcher._PinnedHTTPSConnection", FailingConnection)
+
+    with pytest.raises(FetchError, match="set RELAY_CA_BUNDLE.*Verification remains enabled"):
+        fetch_shared_page("https://chatgpt.com/share/abc123")
 
 
 def test_source_add_deduplicates_and_lists(tmp_path, monkeypatch):
