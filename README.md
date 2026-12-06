@@ -56,6 +56,13 @@ The extraction evaluation uses a small manually labeled synthetic fixture by
 default. Pass a local JSON fixture path to evaluate private real-project data;
 the evaluator does not store or copy that input. Metrics apply only to the
 messages and labels in that fixture and are not a broad product-accuracy claim.
+To prepare a private labeling fixture from an imported project, run
+`relay memory prepare-eval --project Migrato`. Relay writes it under
+`%LOCALAPPDATA%\Relay\studies\extraction\` by default; use `--output` only
+when you want a different local destination. The export omits source URLs and
+contains no labels in `expected` until you fill them in. Keep the file out of
+Git, then evaluate it with `python -m tools.evaluate_extraction <fixture.json>`.
+Assistant messages are excluded unless you pass `--include-assistant`.
 The conflict evaluation is also synthetic and is not a real-world accuracy measure.
 The handoff evaluator checks a synthetic task at 4,000 tokens for required
 memory coverage and excluded proposals; it does not replace a developer study.
