@@ -23,6 +23,11 @@
     },
     {
       "role": "user",
+      "content": "The request returned CERTIFICATE_VERIFY_FAILED on this laptop.",
+      "expected": [{"kind": "failure", "content": "The request returned CERTIFICATE_VERIFY_FAILED on this laptop."}]
+    },
+    {
+      "role": "user",
       "content": "Should we validate the checksum before switching?",
       "expected": [{"kind": "question", "content": "Should we validate the checksum before switching?"}]
     },

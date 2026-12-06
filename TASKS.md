@@ -78,10 +78,11 @@ early CLI foundation, not a validated continuity product.
   and state that Relay does not independently verify evidence references.
   Existing SQLite databases receive defaulted state columns on initialization.
 - `relay memory extract --project <name-or-id>` applies conservative phrase
-  and question patterns to imported messages. It stores exact sentence text as
-  evidence-linked proposals, scans only messages not processed by the current
-  ruleset version, deduplicates repeat runs, and never auto-accepts. Changed
-  conversations clear stale scan records; a ruleset version change permits
+  and question patterns to imported user messages by default. It stores exact
+  sentence text as evidence-linked proposals, scans only messages not processed
+  by the current ruleset/mode, deduplicates repeat runs, and never auto-accepts.
+  `--include-assistant` opts into assistant replies as a separate proposal mode.
+  Changed conversations clear stale scan records; a ruleset version change permits
   reprocessing.
 - `relay handoff` renders accepted constraints and decisions plus task-relevant
   accepted memory, with source citations. Proposed items are excluded, and the
@@ -138,7 +139,10 @@ early CLI foundation, not a validated continuity product.
 2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle;
    current tests verify the configuration path and strict verification offline.
 3. Expand extraction evaluation to a manually labeled real-project fixture
-   and reduce false positives before enabling model suggestions.
+   and reduce false positives before enabling model suggestions. A private
+   spot check on the imported share conversation showed user-only mode proposing
+   its reported SSL failure while leaving assistant code examples unscanned;
+   this is one case, not a general accuracy result.
 4. Run a beta with 5–10 developers; compare handoffs with conventional summaries
    at equal budgets and measure decision recall, false-completion rate, and
    continuation quality.

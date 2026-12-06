@@ -8,8 +8,9 @@ handoffs for a fresh AI session.
 
 The CLI supports local projects; bounded, verified HTTPS fetching; ChatGPT
 server-rendered HTML parsing; and offline import of a user-selected ChatGPT
-export JSON file. A live shared page was fetched during development but
-contained only metadata, so live transcript compatibility remains unverified.
+export JSON or copied transcript text file. A live shared page was fetched
+during development but contained only metadata, so direct live transcript
+compatibility remains unverified.
 Claude and Gemini URL detection exists, but parsing those providers is not
 implemented.
 
@@ -19,10 +20,10 @@ source `parse_failed`. Relay does not execute page scripts or bypass access
 controls; use a transcript-bearing public page or the local JSON importer.
 
 Project memory separates accepted user-confirmed items from reviewable
-proposals. Deterministic phrase extraction creates evidence-linked proposals
-and never accepts them automatically. Extraction records which messages were
-processed under each ruleset version, so repeat runs scan only new messages and
-ruleset updates can reprocess old ones. The task-aware handoff compiler uses
+proposals. Deterministic phrase extraction proposes evidence-linked items from
+user messages by default; `--include-assistant` opts into assistant replies.
+Neither mode accepts items automatically, and each has a separate scan version.
+The task-aware handoff compiler uses
 reviewed project memory, task relevance, and optional read-only Git evidence.
 Review acceptance is separate from implementation and validation status;
 positive implementation and test states require evidence references.
@@ -86,6 +87,7 @@ relay conversation search "rollback backup" --project Migrato
 relay conversation show <conversation-id> --project Migrato
 relay memory add --project Migrato --kind constraint --text "Keep rollback available"
 relay memory extract --project Migrato
+relay memory extract --project Migrato --include-assistant
 relay memory list --project Migrato
 relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
 relay memory delete <memory-id> --project Migrato

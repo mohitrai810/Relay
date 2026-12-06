@@ -37,7 +37,11 @@ _EXTRACTION_RULES = (
         re.I,
     )),
     ("task", re.compile(r"(?:\b(?:todo|next step|action item):|\b(?:need to|needs to|should implement)\b)", re.I)),
-    ("failure", re.compile(r"\b(?:failed because|failure|error)(?::|\b)|\b(?:does not work|didn't work|doesn't work|blocked by)\b", re.I)),
+    ("failure", re.compile(
+        r"\b(?:[a-z][a-z0-9_]*_(?:failed|error)|failed because|failure|error)(?::|\b)"
+        r"|\b(?:does not work|didn't work|doesn't work|blocked by)\b",
+        re.I,
+    )),
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -63,7 +67,7 @@ _POLARITY = {
 }
 _NEGATORS = frozenset({"not", "no", "without", "cannot", "cant", "dont"})
 _MEMORY_KINDS_FOR_CONFLICTS = frozenset({"decision", "constraint", "fact", "claim"})
-EXTRACTION_RULESET_VERSION = "heuristic-v1"
+EXTRACTION_RULESET_VERSION = "heuristic-v2"
 
 
 @dataclass(frozen=True)
@@ -362,16 +366,31 @@ def find_conflict_candidates(
     return tuple(candidates)
 
 
-def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssertion, ...]:
+def extract_proposals(
+    session: Session,
+    project: Project,
+    *,
+    include_assistant: bool = False,
+) -> tuple[ProjectAssertion, ...]:
     """Create evidence-linked proposals from messages not scanned by this ruleset.
 
     This deliberately does not infer accepted decisions or rewrite the source
     text. Every result stays proposed until a person reviews it. Scan records
     are versioned so a ruleset update can reprocess prior messages.
     """
+    ruleset_version = (
+        f"{EXTRACTION_RULESET_VERSION}:all-roles"
+        if include_assistant
+        else f"{EXTRACTION_RULESET_VERSION}:user-only"
+    )
     already_scanned = select(ExtractionScan.message_id).where(
         ExtractionScan.message_id == ConversationMessage.id,
-        ExtractionScan.ruleset_version == EXTRACTION_RULESET_VERSION,
+        ExtractionScan.ruleset_version == ruleset_version,
+    )
+    role_filter = (
+        ConversationMessage.role.in_(("user", "assistant"))
+        if include_assistant
+        else ConversationMessage.role == "user"
     )
     messages = session.scalars(
         select(ConversationMessage)
@@ -379,7 +398,7 @@ def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssert
         .join(ConversationSource, Conversation.source_id == ConversationSource.id)
         .where(
             ConversationSource.project_id == project.id,
-            ConversationMessage.role.in_(("user", "assistant")),
+            role_filter,
             ~already_scanned.exists(),
         )
         .order_by(ConversationMessage.sequence)
@@ -428,7 +447,7 @@ def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssert
         session.add(
             ExtractionScan(
                 message_id=message.id,
-                ruleset_version=EXTRACTION_RULESET_VERSION,
+                ruleset_version=ruleset_version,
             )
         )
     session.flush()
