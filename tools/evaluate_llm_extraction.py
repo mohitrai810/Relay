@@ -11,8 +11,13 @@ from relay.llm_extraction_eval import evaluate_llm_fixture
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
-    parser.add_argument("--provider", required=True, choices=("huggingface", "openai"))
-    parser.add_argument("--model", required=True)
+    parser.add_argument(
+        "--provider", required=True, choices=("huggingface", "openai", "openrouter")
+    )
+    parser.add_argument(
+        "--model", default="",
+        help="Provider model ID; OpenRouter defaults to openrouter/free.",
+    )
     parser.add_argument(
         "--confirm-external",
         action="store_true",
@@ -21,7 +26,15 @@ def main() -> None:
     args = parser.parse_args()
     if not args.confirm_external:
         parser.error("sending fixture text externally requires --confirm-external")
-    token_name = "HF_TOKEN" if args.provider == "huggingface" else "OPENAI_API_KEY"
+    if args.provider == "openrouter":
+        args.model = args.model.strip() or "openrouter/free"
+    elif not args.model.strip():
+        parser.error("--model is required for OpenAI and Hugging Face providers")
+    token_name = {
+        "huggingface": "HF_TOKEN",
+        "openai": "OPENAI_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }[args.provider]
     token = os.environ.get(token_name, "").strip()
     if not token:
         parser.error(f"Set {token_name} locally; never paste it into chat.")

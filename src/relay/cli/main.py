@@ -56,6 +56,7 @@ from relay.llm_extraction import (
     LLMExtractionError,
     extract_llm_proposals,
     list_huggingface_free_models,
+    list_openrouter_free_models,
 )
 from relay.extraction_eval import build_extraction_fixture, write_extraction_fixture
 from relay.normalization import persist_normalized_conversation
@@ -807,8 +808,8 @@ def extract_memory(
 @memory_app.command("extract-llm")
 def extract_memory_llm(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
-    provider: str = typer.Option(..., "--provider", help="openai or huggingface."),
-    model: str = typer.Option(..., "--model", help="Provider model ID."),
+    provider: str = typer.Option(..., "--provider", help="openai, huggingface, or openrouter."),
+    model: str = typer.Option("", "--model", help="Provider model ID; OpenRouter defaults to its free router."),
     include_assistant: bool = typer.Option(
         False, "--include-assistant", help="Also send assistant messages for extraction."
     ),
@@ -819,14 +820,21 @@ def extract_memory_llm(
     ),
 ):
     """Send new messages to an explicitly selected LLM and save cited proposals."""
-    if provider not in {"openai", "huggingface"}:
-        raise typer.BadParameter("Provider must be 'openai' or 'huggingface'.")
+    if provider not in {"openai", "huggingface", "openrouter"}:
+        raise typer.BadParameter("Provider must be 'openai', 'huggingface', or 'openrouter'.")
+    model = model.strip() or ("openrouter/free" if provider == "openrouter" else "")
+    if not model:
+        raise typer.BadParameter("Pass --model for OpenAI and Hugging Face providers.")
     if not confirm_external:
         raise typer.BadParameter(
             "This sends new conversation text to the selected external provider. "
             "Review your data and rerun with --confirm-external to continue."
         )
-    token_name = "OPENAI_API_KEY" if provider == "openai" else "HF_TOKEN"
+    token_name = {
+        "openai": "OPENAI_API_KEY",
+        "huggingface": "HF_TOKEN",
+        "openrouter": "OPENROUTER_API_KEY",
+    }[provider]
     token = os.environ.get(token_name, "").strip()
     if not token:
         raise typer.BadParameter(f"Set {token_name} in your local environment; never paste it into chat.")
@@ -860,24 +868,33 @@ def extract_memory_llm(
 
 @memory_app.command("models")
 def list_memory_models(
-    provider: str = typer.Option("huggingface", "--provider", help="huggingface."),
+    provider: str = typer.Option("huggingface", "--provider", help="huggingface or openrouter."),
 ):
-    """List Hugging Face models currently marked free with schema support."""
-    if provider != "huggingface":
-        raise typer.BadParameter("Model discovery currently supports only 'huggingface'.")
-    token = os.environ.get("HF_TOKEN", "").strip()
+    """List currently free models that can return structured extraction output."""
+    if provider not in {"huggingface", "openrouter"}:
+        raise typer.BadParameter("Model discovery supports 'huggingface' and 'openrouter'.")
+    token_name = "HF_TOKEN" if provider == "huggingface" else "OPENROUTER_API_KEY"
+    token = os.environ.get(token_name, "").strip()
     if not token:
-        raise typer.BadParameter("Set HF_TOKEN locally; never paste it into chat.")
+        raise typer.BadParameter(f"Set {token_name} locally; never paste it into chat.")
     try:
-        models = list_huggingface_free_models(token)
+        models = (
+            list_huggingface_free_models(token)
+            if provider == "huggingface"
+            else list_openrouter_free_models(token)
+        )
     except LLMExtractionError as exc:
         raise typer.BadParameter(str(exc)) from exc
     if not models:
-        typer.echo("No live Hugging Face models are currently marked free with structured-output support.")
+        typer.echo(f"No {provider} models currently meet Relay's free structured-output checks.")
         return
-    typer.echo("Models currently listed at zero price (availability may change):")
+    typer.echo(f"Models currently listed as free with structured output on {provider} (availability may change):")
     for item in models:
-        typer.echo(f"{item.model}  providers: {', '.join(item.providers)}")
+        if provider == "huggingface":
+            typer.echo(f"{item.model}  providers: {', '.join(item.providers)}")
+        else:
+            suffix = f"  context: {item.context_length}" if item.context_length else ""
+            typer.echo(f"{item.model}  {item.name}{suffix}")
 
 
 @memory_app.command("prepare-eval")
