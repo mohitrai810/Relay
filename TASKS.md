@@ -39,6 +39,9 @@ early CLI foundation, not a validated continuity product.
   shells cannot be imported, and records `parse_failed` for source review. The
   checked-in parser fixture is synthetic and does not establish live-provider
   compatibility.
+- `relay source import --project <name-or-id>` runs fetch then parse as one
+  workflow. If any fetch fails it stops before parsing, preventing stale local
+  snapshots from being treated as new imports.
 - `relay conversation list` and `relay conversation show <id>` let users review
   parsed messages, content hashes, source links and message IDs for evidence.
 - `relay conversation import-chatgpt-json <path> --project <name-or-id>` reads
