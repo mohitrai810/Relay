@@ -129,11 +129,16 @@ def _repository_evidence(session: Session, project: Project, task_terms: set[str
     )]
     if evidence_matches:
         lines.extend(["User-selected file evidence (SHA-256 only; file content not stored):"])
-        lines.extend(
-            f"- `{safe_path(item.file_path)}` sha256=`{item.content_hash}` "
-            f"({item.size_bytes} bytes, {item.line_count} lines)"
-            for item in evidence_matches[:8]
-        )
+        for item in evidence_matches[:8]:
+            selected_range = (
+                f", selected lines {item.start_line}-{item.end_line}"
+                if item.start_line is not None and item.end_line is not None
+                else ""
+            )
+            lines.append(
+                f"- `{safe_path(item.file_path)}` sha256=`{item.content_hash}` "
+                f"({item.size_bytes} bytes, {item.line_count} lines{selected_range})"
+            )
     lines.extend(
         [
             "Inspection is read-only; it did not run tests and does not establish implementation or validation success.",

@@ -89,6 +89,8 @@ early CLI foundation, not a validated continuity product.
   explicitly selected UTF-8 file from that inventory. Credential-like/binary
   files, outside paths, and files over 2 MiB are refused. Only hash, byte count,
   and line count are stored; matched fingerprints can appear in handoffs.
+  Optional `--lines START:END` validates and records an inclusive line range;
+  Relay still stores no file text, and handoffs cite the range with the hash.
 - Handoffs include the latest repository snapshot, task-matched path names,
   and an explicit statement that inspection did not run tests. Missing repo
   evidence is labeled unknown.

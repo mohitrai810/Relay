@@ -143,6 +143,8 @@ def test_handoff_includes_read_only_repository_evidence(compiler_db):
             content_hash="b" * 64,
             size_bytes=24,
             line_count=2,
+            start_line=4,
+            end_line=8,
         )
     )
 
@@ -157,6 +159,7 @@ def test_handoff_includes_read_only_repository_evidence(compiler_db):
     assert "did not run tests" in result.markdown
     assert "User-selected file evidence (SHA-256 only; file content not stored)" in result.markdown
     assert "`src/rollback\\_safety.py` sha256=`" + "b" * 64 in result.markdown
+    assert "selected lines 4-8" in result.markdown
 
 
 def test_handoff_marks_repository_state_unknown_without_inspection(compiler_db):

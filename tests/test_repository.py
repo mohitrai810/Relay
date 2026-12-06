@@ -84,6 +84,23 @@ def test_file_evidence_hashes_selected_utf8_file_without_returning_contents(tmp_
     assert not hasattr(evidence, "content")
 
 
+def test_file_evidence_validates_selected_line_range_without_reading_it_back(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "notes.txt").write_text("first\nsecond\nthird\n", encoding="utf-8")
+
+    evidence = inspect_repository_file(
+        root, "notes.txt", ["notes.txt"], start_line=2, end_line=3
+    )
+
+    assert (evidence.start_line, evidence.end_line) == (2, 3)
+    assert not hasattr(evidence, "content")
+    with pytest.raises(RepositoryInspectionError, match="within 1..3"):
+        inspect_repository_file(root, "notes.txt", ["notes.txt"], start_line=2, end_line=4)
+    with pytest.raises(RepositoryInspectionError, match="both start and end"):
+        inspect_repository_file(root, "notes.txt", ["notes.txt"], start_line=2)
+
+
 @pytest.mark.parametrize("relative_path", ["../outside.txt", ".env", ".env.production", "id_rsa"])
 def test_file_evidence_rejects_traversal_and_credential_files(tmp_path, relative_path):
     root = tmp_path / "repo"
@@ -150,7 +167,7 @@ def test_repo_evidence_command_stores_hash_not_file_text(tmp_path, monkeypatch):
     )
     assert inspected.exit_code == 0, inspected.output
     result = runner.invoke(
-        app, ["repo", "evidence", "rollback.py", "--project", "Repo file evidence CLI"]
+        app, ["repo", "evidence", "rollback.py", "--project", "Repo file evidence CLI", "--lines", "1:2"]
     )
 
     assert result.exit_code == 0, result.output
@@ -162,4 +179,5 @@ def test_repo_evidence_command_stores_hash_not_file_text(tmp_path, monkeypatch):
         assert evidence.file_path == "rollback.py"
         assert evidence.content_hash
         assert evidence.size_bytes > 0
+        assert (evidence.start_line, evidence.end_line) == (1, 2)
     engine.dispose()

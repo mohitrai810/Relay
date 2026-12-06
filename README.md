@@ -92,6 +92,7 @@ relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
 relay repo inspect . --project Migrato
 relay repo evidence src/rollback.py --project Migrato
+relay repo evidence src/rollback.py --project Migrato --lines 12:24
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --output HANDOFF.md
 ```
 
@@ -149,6 +150,9 @@ only a SHA-256 hash, byte count, and line count; it does not store or print file
 contents. Credential-like files, binary files, paths outside the repository,
 and files larger than 2 MiB are refused. Matching file evidence is cited in
 task handoffs as a fingerprint, not as proof of behavior or test success.
+An optional inclusive `--lines START:END` records a validated location within
+the selected file; the line range and whole-file hash are stored, never the
+selected source text.
 
 Relay stores its SQLite database in the user's local application data folder.
 Imported conversation text and database files should remain local and must not

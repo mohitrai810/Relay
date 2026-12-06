@@ -1,6 +1,9 @@
 from sqlalchemy import create_engine, inspect, text
 
-from relay.database import _ensure_assertion_state_columns
+from relay.database import (
+    _ensure_assertion_state_columns,
+    _ensure_repository_evidence_line_columns,
+)
 
 
 def test_existing_assertions_get_independent_state_columns():
@@ -23,4 +26,16 @@ def test_existing_assertions_get_independent_state_columns():
             )
         ).one()
     assert row == ("unknown", "not_run")
+    engine.dispose()
+
+
+def test_existing_repository_evidence_gets_optional_line_range_columns():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE repository_file_evidence (id VARCHAR(36) PRIMARY KEY)"))
+
+    _ensure_repository_evidence_line_columns(engine)
+
+    columns = {column["name"] for column in inspect(engine).get_columns("repository_file_evidence")}
+    assert {"start_line", "end_line"} <= columns
     engine.dispose()
