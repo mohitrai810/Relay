@@ -83,6 +83,7 @@ relay project list
 relay project status Migrato
 relay source detect "https://chatgpt.com/share/example"
 relay source add "https://chatgpt.com/share/example" --project Migrato
+relay source add "https://chatgpt.com/share/one" "https://claude.ai/share/two" --project Migrato
 relay source list --project Migrato
 relay source delete <source-id> --project Migrato
 relay project delete Migrato

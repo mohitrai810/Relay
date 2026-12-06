@@ -14,9 +14,10 @@ early CLI foundation, not a validated continuity product.
   Gemini host and `/share/` patterns.
 - `relay source detect <url>` reports recognition without claiming the link is
   accessible or importing its contents.
-- `relay source add <url> --project <name-or-id>` saves a recognized link, and
-  `relay source list --project <name-or-id>` lists it. Repeated adds are
-  deduplicated per project; saved links are still pending and unfetched.
+- `relay source add <url> [<url> ...] --project <name-or-id>` validates all
+  supplied URLs before saving any, deduplicates repeated links in the command
+  and project, and reports which links are new. `source list` shows them.
+  Saved links remain pending and unfetched.
 - `relay source delete <source-id> --project <name-or-id>` explicitly removes a
   saved source, its local snapshot and parsed transcript, plus memory items
   evidenced by that transcript. Source listings include IDs for this purpose.

@@ -151,6 +151,43 @@ def test_source_add_deduplicates_and_lists(tmp_path, monkeypatch):
     assert listed.output.count(url) == 1
 
 
+def test_source_add_accepts_multiple_urls_and_deduplicates_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    first = "https://chatgpt.com/share/first"
+    second = "https://claude.ai/share/second"
+    third = "https://gemini.google.com/share/third"
+
+    assert runner.invoke(app, ["project", "create", "Bulk import"]).exit_code == 0
+    result = runner.invoke(
+        app, ["source", "add", first, second, first, third, "--project", "Bulk import"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Sources: 3 new, 0 already saved" in result.output
+    listed = runner.invoke(app, ["source", "list", "--project", "Bulk import"])
+    assert listed.exit_code == 0, listed.output
+    assert all(url in listed.output for url in (first, second, third))
+    assert listed.output.count("[pending]") == 3
+
+
+def test_source_add_validates_all_urls_before_saving_any(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    valid = "https://chatgpt.com/share/valid"
+    invalid = "https://example.com/not-a-share"
+
+    assert runner.invoke(app, ["project", "create", "Atomic bulk import"]).exit_code == 0
+    result = runner.invoke(
+        app, ["source", "add", valid, invalid, "--project", "Atomic bulk import"]
+    )
+
+    assert result.exit_code != 0
+    listed = runner.invoke(app, ["source", "list", "--project", "Atomic bulk import"])
+    assert listed.exit_code == 0, listed.output
+    assert "No sources saved" in listed.output
+
+
 def test_source_parse_command_imports_fixture_and_is_idempotent(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     runner = CliRunner()

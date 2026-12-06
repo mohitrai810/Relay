@@ -119,20 +119,27 @@ def _find_project(session, project_ref: str) -> Project | None:
 
 @source_app.command("add")
 def add_source(
-    url: str,
+    urls: list[str] = typer.Argument(..., help="One or more supported share URLs."),
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
-    """Save a recognized share link to a project without fetching it."""
-    cleaned_url = url.strip()
-    if len(cleaned_url) > 2048:
-        raise typer.BadParameter("Share URL must be 2048 characters or less.")
-
-    match = detect_source_url(cleaned_url)
-    if match is None:
-        raise typer.BadParameter(
-            "Unsupported share URL. Use an HTTPS ChatGPT, Claude, or Gemini "
-            "share link on a recognized host and /share/ path."
-        )
+    """Save one or more recognized share links to a project without fetching them."""
+    validated: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for url in urls:
+        cleaned_url = url.strip()
+        if not cleaned_url:
+            raise typer.BadParameter("Share URLs cannot be empty.")
+        if len(cleaned_url) > 2048:
+            raise typer.BadParameter("Share URL must be 2048 characters or less.")
+        match = detect_source_url(cleaned_url)
+        if match is None:
+            raise typer.BadParameter(
+                f"Unsupported share URL '{cleaned_url}'. Use an HTTPS ChatGPT, Claude, "
+                "or Gemini share link on a recognized host and /share/ path."
+            )
+        if cleaned_url not in seen:
+            validated.append((cleaned_url, match.platform))
+            seen.add(cleaned_url)
 
     initialize_database()
     Session = get_session_factory()
@@ -141,44 +148,42 @@ def add_source(
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
 
-        existing = session.scalar(
-            select(ConversationSource).where(
-                ConversationSource.project_id == target.id,
-                ConversationSource.source_url == cleaned_url,
-            )
-        )
-        if existing is not None:
-            typer.echo(f"Source already saved: {existing.id}")
-            typer.echo(f"Provider: {existing.platform}")
-            typer.echo(f"Status: {existing.status}; no conversation content imported.")
-            return
-
-        source = ConversationSource(
-            project_id=target.id,
-            platform=match.platform,
-            source_url=cleaned_url,
-        )
-        session.add(source)
-        try:
-            session.commit()
-        except IntegrityError:
-            session.rollback()
-            # A concurrent add may have inserted the same URL after our lookup.
+        added: list[ConversationSource] = []
+        already_saved: list[ConversationSource] = []
+        for cleaned_url, platform in validated:
             existing = session.scalar(
                 select(ConversationSource).where(
                     ConversationSource.project_id == target.id,
                     ConversationSource.source_url == cleaned_url,
                 )
             )
-            if existing is None:
-                raise
-            typer.echo(f"Source already saved: {existing.id}")
-            return
+            if existing is not None:
+                already_saved.append(existing)
+                continue
+            source = ConversationSource(
+                project_id=target.id,
+                platform=platform,
+                source_url=cleaned_url,
+            )
+            session.add(source)
+            added.append(source)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise typer.BadParameter(
+                "A source was added to this project concurrently. Retry the command; "
+                "existing links will be deduplicated."
+            )
 
-        typer.echo(f"Source saved: {source.id}")
-        typer.echo(f"Project: {target.name}")
-        typer.echo(f"Provider: {source.platform}")
-        typer.echo("Status: pending; link has not been fetched.")
+        for source in added:
+            typer.echo(f"Source saved: {source.id} ({source.platform}) {source.source_url}")
+        for source in already_saved:
+            typer.echo(f"Source already saved: {source.id} ({source.platform}) {source.source_url}")
+        typer.echo(
+            f"Sources: {len(added)} new, {len(already_saved)} already saved; "
+            "saved links remain pending and were not fetched."
+        )
 
 
 @source_app.command("list")
