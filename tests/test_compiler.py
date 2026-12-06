@@ -134,6 +134,30 @@ def test_handoff_uses_evidence_as_tie_break_before_recency(compiler_db):
     assert result.included_assertion_ids == (cited.id, recent.id)
 
 
+def test_handoff_bm25_prefers_specific_multi_term_match_over_repetition(compiler_db):
+    session, project = compiler_db
+    specific = create_assertion(
+        session,
+        project,
+        kind="failure",
+        content="SSL certificate verification failed after proxy interception.",
+        origin="user",
+    )
+    repeated = create_assertion(
+        session,
+        project,
+        kind="fact",
+        content=("failure " * 30) + " unrelated dashboard details",
+        origin="user",
+    )
+
+    result = compile_handoff(
+        session, project, "SSL certificate verification failure", budget=1000
+    )
+
+    assert result.included_assertion_ids[:2] == (specific.id, repeated.id)
+
+
 def test_handoff_keeps_mandatory_items_when_the_budget_is_too_small(compiler_db):
     session, project = compiler_db
     item = create_assertion(

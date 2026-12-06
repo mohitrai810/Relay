@@ -137,9 +137,9 @@ you provide, stores normalized messages locally, follows the export's
 `current_node` branch, and does not upload or retain the raw export file.
 
 Handoffs include accepted constraints and decisions first, then accepted items
-with keyword overlap to the task. Proposed and rejected items are excluded.
-When non-mandatory items have equal task overlap, items with message or
-repository evidence links rank ahead of newer uncited statements.
+ranked by local BM25 relevance to the task. Proposed and rejected items are
+excluded. When relevance scores tie, items with message or repository evidence
+links rank ahead of newer uncited statements.
 The reported token size is a character-based estimate, not a model-specific
 tokenizer measurement by default. Install the optional tokenizer extra and
 select an encoding such as `o200k_base` or `cl100k_base` for a local content

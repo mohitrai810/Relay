@@ -85,7 +85,8 @@ early CLI foundation, not a validated continuity product.
   Changed conversations clear stale scan records; a ruleset version change permits
   reprocessing.
 - `relay handoff` renders accepted constraints and decisions plus task-relevant
-  accepted memory, with source citations. Proposed items are excluded, and the
+  accepted memory ranked by local BM25 relevance, with source citations.
+  Proposed items are excluded, and the
   output reports an approximate character-based token estimate. For equally
   relevant non-mandatory items, cited message/artifact evidence is ranked ahead
   of recency.
@@ -156,8 +157,9 @@ early CLI foundation, not a validated continuity product.
    continuation quality.
 5. Add a configured, schema-validated model extractor only after the fixture is
    strong enough to measure; all model results must remain reviewable proposals.
-6. Replace keyword ranking with evaluated retrieval; current tokenizer mode
-   measures content tokens but still excludes provider-specific prompt framing.
+6. Evaluate BM25 handoff retrieval against larger labeled real-project sets;
+   current ranking is lexical and needs broader evidence before product claims.
+   Tokenizer mode measures content tokens but excludes provider framing.
 
 Never disable TLS verification or bypass authentication, private access
 controls, CAPTCHAs, or provider restrictions. Treat imported text as untrusted

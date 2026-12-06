@@ -1,6 +1,7 @@
 """Deterministic handoff compilation from reviewed project memory."""
 
 from dataclasses import dataclass
+from collections import Counter
 import math
 import re
 from urllib.parse import quote
@@ -58,12 +59,44 @@ def _token_counter(tokenizer: str):
     return lambda text: max(1, len(encoding.encode(text, disallowed_special=())))
 
 
-def _terms(text: str) -> set[str]:
-    return {
+def _term_counts(text: str) -> Counter[str]:
+    return Counter(
         word.casefold()
         for word in re.findall(r"[\w'-]{3,}", text)
         if word.casefold() not in _STOP_WORDS
-    }
+    )
+
+
+def _terms(text: str) -> set[str]:
+    return set(_term_counts(text))
+
+
+def _bm25_scores(documents: list[str], query_terms: set[str]) -> list[float]:
+    """Score local memory text with BM25, returning zero for unmatched items."""
+    tokenized = [_term_counts(document) for document in documents]
+    lengths = [sum(tokens.values()) for tokens in tokenized]
+    average_length = sum(lengths) / len(lengths) if lengths else 0.0
+    document_frequency = Counter(
+        term for tokens in tokenized for term in tokens
+    )
+    scores = []
+    for tokens, length in zip(tokenized, lengths):
+        score = 0.0
+        for term in query_terms:
+            frequency = tokens.get(term, 0)
+            if not frequency:
+                continue
+            frequency_in_documents = document_frequency[term]
+            inverse_frequency = math.log(
+                1 + (len(tokenized) - frequency_in_documents + 0.5)
+                / (frequency_in_documents + 0.5)
+            )
+            normalization = frequency + 1.5 * (
+                1 - 0.75 + 0.75 * length / (average_length or 1)
+            )
+            score += inverse_frequency * frequency * 2.5 / normalization
+        scores.append(score)
+    return scores
 
 
 def _escape_markdown(text: str) -> str:
@@ -178,9 +211,9 @@ def compile_handoff(
 ) -> HandoffCompilation:
     """Compile accepted memory, prioritizing all constraints and decisions.
 
-    Relevance is keyword overlap with the task. Token counts use the selected
-    local encoding, or a labeled character-based estimate by default. Model
-    prompt framing is not included.
+    Relevance uses local BM25 scores over accepted memory text. Token counts use
+    the selected local encoding, or a labeled character-based estimate by
+    default. Model prompt framing is not included.
     """
     task = task.strip()
     if not task:
@@ -210,14 +243,21 @@ def compile_handoff(
     repository_evidence = _repository_evidence(session, project, task_terms)
     mandatory = [item for item in assertions if item.kind in {"constraint", "decision"}]
     others = [item for item in assertions if item.kind not in {"constraint", "decision"}]
-    others.sort(
-        key=lambda item: (
-            len(task_terms & _terms(item.content)),
-            bool(item.evidence_message_id or item.evidence_ref),
-            item.created_at,
-        ),
-        reverse=True,
+    relevance_scores = _bm25_scores(
+        [item.content for item in others], task_terms
     )
+    others = [
+        item
+        for _score, item in sorted(
+            zip(relevance_scores, others),
+            key=lambda pair: (
+                pair[0],
+                bool(pair[1].evidence_message_id or pair[1].evidence_ref),
+                pair[1].created_at,
+            ),
+            reverse=True,
+        )
+    ]
 
     evidence = {item.id: _evidence_line(session, item) for item in assertions}
 
@@ -249,8 +289,7 @@ def compile_handoff(
     remaining = max(0, available - mandatory_cost)
 
     for item in others:
-        score = len(task_terms & _terms(item.content))
-        if score == 0:
+        if not (task_terms & _terms(item.content)):
             continue
         block = rendered_item(item)
         cost = count_tokens(block)
