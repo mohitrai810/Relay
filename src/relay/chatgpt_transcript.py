@@ -120,7 +120,8 @@ def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, in
     except UnicodeDecodeError as exc:
         raise ChatGPTTranscriptError("Copied page text must be UTF-8.") from exc
     is_rendered_html = 'data-testid="user-message"' in text and 'data-testid="assistant-message"' in text
-    if re.search(r"\bMessage collapsed\b", text, re.IGNORECASE):
+    is_rendered_html = 'data-testid="user-message"' in text and 'data-testid="assistant-message"' in text
+    if not is_rendered_html and re.search(r"\bMessage collapsed\b", text, re.IGNORECASE):
         raise ChatGPTTranscriptError(
             "The share page has collapsed messages. Expand them in the browser, copy again, and retry."
         )
