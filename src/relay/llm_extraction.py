@@ -207,6 +207,23 @@ def _http_json(
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             data = response.read(max_bytes + 1)
     except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+            retry_hint = (
+                f" Retry after {retry_after} seconds." if retry_after.isdigit() else ""
+            )
+            if "openrouter.ai" in url:
+                recovery = (
+                    " Wait and retry, or list current free models with "
+                    "'relay memory models --provider openrouter' and select another "
+                    "available :free model. No paid fallback was used."
+                )
+            else:
+                recovery = " Wait and retry, or check the selected provider's account limits."
+            raise LLMExtractionError(
+                "Model provider rate limited the request (HTTP 429)."
+                f"{retry_hint}{recovery}"
+            ) from exc
         raise LLMExtractionError(
             f"Model provider returned HTTP {exc.code}; check the selected model and account limits."
         ) from exc

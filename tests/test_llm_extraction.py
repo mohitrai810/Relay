@@ -1,4 +1,6 @@
 import json
+import urllib.error
+from email.message import Message
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -326,6 +328,27 @@ def test_openrouter_empty_response_reports_safe_model_diagnostics(monkeypatch):
         _complete_chat("openrouter", "openrouter/free", "test-token", raw_prompt)
     assert "baidu/ernie-5.5-flash-preview:free" in str(error.value)
     assert raw_prompt not in str(error.value)
+
+
+def test_openrouter_429_reports_retry_and_free_model_guidance(monkeypatch):
+    headers = Message()
+    headers["Retry-After"] = "30"
+
+    def rate_limited(*_args, **_kwargs):
+        raise urllib.error.HTTPError(
+            "https://openrouter.ai/api/v1/chat/completions", 429,
+            "Too Many Requests", headers, None,
+        )
+
+    monkeypatch.setattr("relay.llm_extraction.urllib.request.urlopen", rate_limited)
+
+    with pytest.raises(LLMExtractionError) as error:
+        _complete_chat("openrouter", "org/model:free", "token", "[]")
+
+    assert "HTTP 429" in str(error.value)
+    assert "Retry after 30 seconds" in str(error.value)
+    assert "relay memory models --provider openrouter" in str(error.value)
+    assert "No paid fallback was used" in str(error.value)
 
 
 def test_openrouter_rejects_non_text_content_blocks(monkeypatch):
