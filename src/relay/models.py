@@ -136,6 +136,24 @@ class ConversationMessage(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class ExtractionScan(Base):
+    """Record that a message was evaluated by a particular extraction ruleset."""
+
+    __tablename__ = "extraction_scans"
+
+    message_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("conversation_messages.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    ruleset_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scanned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 class ProjectAssertion(Base):
     """A reviewable project memory item with explicit provenance."""
 

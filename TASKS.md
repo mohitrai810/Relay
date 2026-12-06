@@ -63,7 +63,10 @@ early CLI foundation, not a validated continuity product.
   Existing SQLite databases receive defaulted state columns on initialization.
 - `relay memory extract --project <name-or-id>` applies conservative phrase
   and question patterns to imported messages. It stores exact sentence text as
-  evidence-linked proposals, deduplicates repeat runs, and never auto-accepts.
+  evidence-linked proposals, scans only messages not processed by the current
+  ruleset version, deduplicates repeat runs, and never auto-accepts. Changed
+  conversations clear stale scan records; a ruleset version change permits
+  reprocessing.
 - `relay handoff` renders accepted constraints and decisions plus task-relevant
   accepted memory, with source citations. Proposed items are excluded, and the
   output reports an approximate character-based token estimate.

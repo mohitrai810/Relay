@@ -12,6 +12,7 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionScan,
     AssertionSupersession,
     Project,
     ProjectAssertion,
@@ -62,6 +63,7 @@ _POLARITY = {
 }
 _NEGATORS = frozenset({"not", "no", "without", "cannot", "cant", "dont"})
 _MEMORY_KINDS_FOR_CONFLICTS = frozenset({"decision", "constraint", "fact", "claim"})
+EXTRACTION_RULESET_VERSION = "heuristic-v1"
 
 
 @dataclass(frozen=True)
@@ -331,11 +333,16 @@ def find_conflict_candidates(
 
 
 def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssertion, ...]:
-    """Create evidence-linked proposals from explicit sentence patterns.
+    """Create evidence-linked proposals from messages not scanned by this ruleset.
 
     This deliberately does not infer accepted decisions or rewrite the source
-    text. Every result stays proposed until a person reviews it.
+    text. Every result stays proposed until a person reviews it. Scan records
+    are versioned so a ruleset update can reprocess prior messages.
     """
+    already_scanned = select(ExtractionScan.message_id).where(
+        ExtractionScan.message_id == ConversationMessage.id,
+        ExtractionScan.ruleset_version == EXTRACTION_RULESET_VERSION,
+    )
     messages = session.scalars(
         select(ConversationMessage)
         .join(Conversation, ConversationMessage.conversation_id == Conversation.id)
@@ -343,6 +350,7 @@ def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssert
         .where(
             ConversationSource.project_id == project.id,
             ConversationMessage.role.in_(("user", "assistant")),
+            ~already_scanned.exists(),
         )
         .order_by(ConversationMessage.sequence)
     ).all()
@@ -387,4 +395,11 @@ def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssert
                     evidence_message_id=message.id,
                 )
             )
+        session.add(
+            ExtractionScan(
+                message_id=message.id,
+                ruleset_version=EXTRACTION_RULESET_VERSION,
+            )
+        )
+    session.flush()
     return tuple(created)

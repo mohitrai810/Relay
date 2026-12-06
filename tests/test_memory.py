@@ -18,6 +18,7 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionScan,
     Project,
     ProjectAssertion,
 )
@@ -305,6 +306,35 @@ def test_extractor_does_not_turn_unmatched_text_into_memory(memory_db):
     session, project, message = memory_db
     message.content = "The release is available on Friday."
     assert extract_proposals(session, project) == ()
+
+
+def test_extractor_scans_only_new_messages_and_rescans_on_ruleset_change(
+    memory_db, monkeypatch
+):
+    session, project, message = memory_db
+    message.content = "We decided to keep old versions available."
+    first = extract_proposals(session, project)
+    assert len(first) == 1
+    assert len(extract_proposals(session, project)) == 0
+    assert session.query(ExtractionScan).count() == 1
+
+    conversation = session.scalar(select(Conversation))
+    new_message = ConversationMessage(
+        conversation_id=conversation.id,
+        role="user",
+        content="Should we verify rollback before release?",
+        sequence=1,
+    )
+    session.add(new_message)
+    session.flush()
+    later = extract_proposals(session, project)
+    assert len(later) == 1
+    assert later[0].evidence_message_id == new_message.id
+    assert session.query(ExtractionScan).count() == 2
+
+    monkeypatch.setattr("relay.memory.EXTRACTION_RULESET_VERSION", "heuristic-v2")
+    assert extract_proposals(session, project) == ()  # Existing assertions remain deduplicated.
+    assert session.query(ExtractionScan).count() == 4
 
 
 def test_memory_cli_add_list_and_review(tmp_path, monkeypatch):

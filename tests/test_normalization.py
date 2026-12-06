@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from relay.database import Base
-from relay.models import Conversation, ConversationMessage, ConversationSource, Project
+from relay.models import Conversation, ConversationMessage, ConversationSource, ExtractionScan, Project
 from relay.normalization import (
     NormalizedConversation,
     NormalizedMessage,
@@ -113,6 +113,23 @@ def test_changed_hash_replaces_messages_without_duplicating_conversation(db_sess
     ).all()
     assert len(messages) == 2
     assert messages[-1].content == "Updated reply"
+
+
+def test_changed_conversation_clears_obsolete_extraction_scan_records(db_session):
+    session, source = db_session
+    conversation, _ = persist_normalized_conversation(
+        session, source, make_conversation(), "e" * 64
+    )
+    old_message = session.scalar(
+        select(ConversationMessage).where(ConversationMessage.conversation_id == conversation.id)
+    )
+    session.add(ExtractionScan(message_id=old_message.id, ruleset_version="heuristic-v1"))
+    session.commit()
+
+    persist_normalized_conversation(session, source, make_conversation("Updated reply"), "f" * 64)
+    session.commit()
+
+    assert session.scalar(select(func.count()).select_from(ExtractionScan)) == 0
 
 
 def test_normalized_conversation_rejects_invalid_sequence_and_role():
