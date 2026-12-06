@@ -1,23 +1,665 @@
+
+import hashlib
+from pathlib import Path
+
 import typer
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from relay.database import get_session_factory, initialize_database
+from relay.compiler import compile_handoff
+from relay.chatgpt_export import ChatGPTExportError, import_chatgpt_export
+from relay.fetcher import FetchError, fetch_shared_page
+from relay.models import (
+    Conversation,
+    ConversationMessage,
+    ConversationSource,
+    Project,
+    ProjectAssertion,
+    AssertionSupersession,
+    RepositorySnapshot,
+    SourceSnapshot,
+)
+from relay.repository import RepositoryInspectionError, inspect_repository
+from relay.memory import (
+    create_assertion,
+    find_conflict_candidates,
+    extract_proposals,
+    review_assertion,
+    supersede_assertion,
+)
+from relay.normalization import persist_normalized_conversation
+from relay.provider_parsers.chatgpt import ChatGPTParseError, parse_chatgpt_share_page
+from relay.sources import detect_source_url
 
 app = typer.Typer(
     name="relay",
-    help="Maintain project context and generate AI handoffs.",
-    no_args_is_help=True,
+    help="Relay: your AI project continuity engine.",
 )
+
+project_app = typer.Typer(help="Manage Relay projects.")
+app.add_typer(project_app, name="project")
+
+source_app = typer.Typer(help="Manage conversation share links.")
+app.add_typer(source_app, name="source")
+
+conversation_app = typer.Typer(help="Inspect imported conversations.")
+app.add_typer(conversation_app, name="conversation")
+
+memory_app = typer.Typer(help="Manage reviewable project memory.")
+app.add_typer(memory_app, name="memory")
+
+repo_app = typer.Typer(help="Inspect local repositories without changing them.")
+app.add_typer(repo_app, name="repo")
+
+
+@app.callback()
+def main():
+    """Relay project continuity CLI."""
+    pass
+
+
+@app.command()
+def hello():
+    """Check that Relay is running."""
+    typer.echo("Relay is alive. Your project continuity starts here.")
 
 
 @app.command()
 def version():
     """Show the Relay version."""
-    typer.echo("Relay v0.1.0")
+    from importlib.metadata import PackageNotFoundError, version as package_version
+
+    try:
+        current = package_version("relay-context")
+    except PackageNotFoundError:
+        current = "0.1.0"
+    typer.echo(f"Relay v{current}")
 
 
-@app.command()
-def hello():
-    """Verify that Relay is working."""
-    typer.echo("Relay is alive.")
-    typer.echo("Project continuity starts here.")
+@source_app.command("detect")
+def detect_source(url: str):
+    """Check whether an HTTPS conversation share URL is recognized."""
+    match = detect_source_url(url)
+    if match is None:
+        raise typer.BadParameter(
+            "Unsupported share URL. Use an HTTPS ChatGPT, Claude, or Gemini "
+            "share link on a recognized host and /share/ path."
+        )
+
+    typer.echo(f"Provider: {match.platform}")
+    typer.echo(f"Host: {match.canonical_host}")
+    typer.echo("Status: recognized; link availability has not been checked.")
+
+
+def _find_project(session, project_ref: str) -> Project | None:
+    return session.scalar(
+        select(Project).where(
+            (Project.id == project_ref) | (Project.name == project_ref)
+        )
+    )
+
+
+@source_app.command("add")
+def add_source(
+    url: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Save a recognized share link to a project without fetching it."""
+    cleaned_url = url.strip()
+    if len(cleaned_url) > 2048:
+        raise typer.BadParameter("Share URL must be 2048 characters or less.")
+
+    match = detect_source_url(cleaned_url)
+    if match is None:
+        raise typer.BadParameter(
+            "Unsupported share URL. Use an HTTPS ChatGPT, Claude, or Gemini "
+            "share link on a recognized host and /share/ path."
+        )
+
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+
+        existing = session.scalar(
+            select(ConversationSource).where(
+                ConversationSource.project_id == target.id,
+                ConversationSource.source_url == cleaned_url,
+            )
+        )
+        if existing is not None:
+            typer.echo(f"Source already saved: {existing.id}")
+            typer.echo(f"Provider: {existing.platform}")
+            typer.echo(f"Status: {existing.status}; no conversation content imported.")
+            return
+
+        source = ConversationSource(
+            project_id=target.id,
+            platform=match.platform,
+            source_url=cleaned_url,
+        )
+        session.add(source)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            # A concurrent add may have inserted the same URL after our lookup.
+            existing = session.scalar(
+                select(ConversationSource).where(
+                    ConversationSource.project_id == target.id,
+                    ConversationSource.source_url == cleaned_url,
+                )
+            )
+            if existing is None:
+                raise
+            typer.echo(f"Source already saved: {existing.id}")
+            return
+
+        typer.echo(f"Source saved: {source.id}")
+        typer.echo(f"Project: {target.name}")
+        typer.echo(f"Provider: {source.platform}")
+        typer.echo("Status: pending; link has not been fetched.")
+
+
+@source_app.command("list")
+def list_sources(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """List saved share links for a project."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        sources = session.scalars(
+            select(ConversationSource)
+            .where(ConversationSource.project_id == target.id)
+            .order_by(ConversationSource.added_at)
+        ).all()
+        if not sources:
+            typer.echo(f"No sources saved for {target.name}.")
+            return
+        for source in sources:
+            typer.echo(f"{source.platform}  {source.source_url}  [{source.status}]")
+
+
+@source_app.command("fetch")
+def fetch_sources(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Fetch saved share pages with bounded, verified HTTPS; do not parse them."""
+    initialize_database()
+    Session = get_session_factory()
+    failures = 0
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        sources = session.scalars(
+            select(ConversationSource)
+            .where(ConversationSource.project_id == target.id)
+            .order_by(ConversationSource.added_at)
+        ).all()
+        if not sources:
+            typer.echo(f"No sources saved for {target.name}.")
+            return
+
+        for source in sources:
+            try:
+                page = fetch_shared_page(source.source_url)
+                snapshot = session.get(SourceSnapshot, source.id)
+                if snapshot is None:
+                    snapshot = SourceSnapshot(source_id=source.id)
+                    session.add(snapshot)
+                snapshot.content_type = page.content_type
+                snapshot.content_hash = hashlib.sha256(page.body).hexdigest()
+                snapshot.body = page.body
+                source.status = "fetched"
+                session.commit()
+                typer.echo(
+                    f"Fetched {source.platform} source {source.id} "
+                    f"({len(page.body)} bytes; HTML archived locally, not parsed)."
+                )
+            except FetchError as exc:
+                session.rollback()
+                failures += 1
+                typer.echo(f"Could not fetch {source.id}: {exc}", err=True)
+    if failures:
+        raise typer.Exit(code=1)
+
+
+@source_app.command("parse")
+def parse_sources(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Parse saved snapshots into normalized conversations when supported."""
+    initialize_database()
+    Session = get_session_factory()
+    failures = 0
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        sources = session.scalars(
+            select(ConversationSource)
+            .where(ConversationSource.project_id == target.id)
+            .order_by(ConversationSource.added_at)
+        ).all()
+        if not sources:
+            typer.echo(f"No sources saved for {target.name}.")
+            return
+
+        for source in sources:
+            snapshot = session.get(SourceSnapshot, source.id)
+            if snapshot is None:
+                failures += 1
+                typer.echo(f"Source {source.id} has no fetched snapshot; run 'source fetch'.")
+                continue
+            if source.platform != "chatgpt":
+                failures += 1
+                typer.echo(
+                    f"Parser unavailable for {source.platform} source {source.id}.",
+                    err=True,
+                )
+                continue
+            try:
+                normalized = parse_chatgpt_share_page(snapshot.body)
+                conversation, changed = persist_normalized_conversation(
+                    session, source, normalized, snapshot.content_hash
+                )
+                session.commit()
+                state = "imported" if changed else "already current"
+                typer.echo(
+                    f"Conversation {state}: {conversation.id} "
+                    f"({len(normalized.messages)} messages, {source.platform})."
+                )
+            except ChatGPTParseError as exc:
+                session.rollback()
+                failures += 1
+                typer.echo(f"Could not parse source {source.id}: {exc}", err=True)
+    if failures:
+        raise typer.Exit(code=1)
+
+
+@conversation_app.command("list")
+def list_conversations(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """List normalized conversations saved for a project."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        conversations = session.scalars(
+            select(Conversation)
+            .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+            .where(ConversationSource.project_id == target.id)
+            .order_by(Conversation.imported_at.desc())
+        ).all()
+        if not conversations:
+            typer.echo(f"No parsed conversations for {target.name}.")
+            return
+        for conversation in conversations:
+            count = session.scalar(
+                select(func.count()).select_from(ConversationMessage).where(
+                    ConversationMessage.conversation_id == conversation.id
+                )
+            )
+            title = conversation.title or "Untitled conversation"
+            typer.echo(f"{title}  [{conversation.id}]  {count} messages")
+
+
+@conversation_app.command("import-chatgpt-json")
+def import_chatgpt_json(
+    path: Path,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Import a user-selected ChatGPT conversations.json export offline."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            stats = import_chatgpt_export(path, session, target)
+            session.commit()
+        except ChatGPTExportError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"ChatGPT export imported offline: {stats.created} new, {stats.updated} updated, "
+        f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
+    )
+
+
+@conversation_app.command("show")
+def show_conversation(
+    conversation_id: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Show one conversation and its message evidence IDs."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        conversation = session.scalar(
+            select(Conversation)
+            .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+            .where(
+                Conversation.id == conversation_id,
+                ConversationSource.project_id == target.id,
+            )
+        )
+        if conversation is None:
+            raise typer.BadParameter(
+                f"Conversation '{conversation_id}' was not found in project '{target.name}'."
+            )
+        source = session.get(ConversationSource, conversation.source_id)
+        typer.echo(conversation.title or "Untitled conversation")
+        typer.echo(f"Provider: {source.platform}")
+        typer.echo(f"Source: {source.source_url}")
+        typer.echo(f"Content hash: {conversation.content_hash}")
+        messages = session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation.id)
+            .order_by(ConversationMessage.sequence)
+        ).all()
+        for message in messages:
+            typer.echo(f"\n[{message.sequence}] {message.role}  message={message.id}")
+            if message.provider_message_id:
+                typer.echo(f"Provider message: {message.provider_message_id}")
+            if message.parent_provider_message_id:
+                typer.echo(f"Parent message: {message.parent_provider_message_id}")
+            typer.echo(message.content)
+
+
+@memory_app.command("add")
+def add_memory(
+    kind: str = typer.Option(..., "--kind", help="decision, constraint, task, failure, claim, question, or fact."),
+    text: str = typer.Option(..., "--text", help="The project memory statement."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    origin: str = typer.Option("user", "--origin", help="user, conversation, repository, or test."),
+    evidence_message: str | None = typer.Option(None, "--evidence-message", help="Imported message ID."),
+    evidence_ref: str | None = typer.Option(None, "--evidence-ref", help="Repository path or test reference."),
+):
+    """Add user-confirmed memory or an evidence-backed proposal."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            assertion = create_assertion(
+                session,
+                target,
+                kind=kind,
+                content=text,
+                origin=origin,
+                evidence_message_id=evidence_message,
+                evidence_ref=evidence_ref,
+            )
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(f"Memory item saved: {assertion.id}")
+        typer.echo(f"Status: {assertion.status}; origin: {assertion.origin}")
+
+
+@memory_app.command("list")
+def list_memory(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    status: str | None = typer.Option(None, "--status", help="Optional status filter."),
+):
+    """List project memory with status and provenance."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        query = select(ProjectAssertion).where(ProjectAssertion.project_id == target.id)
+        if status:
+            query = query.where(ProjectAssertion.status == status)
+        assertions = session.scalars(query.order_by(ProjectAssertion.created_at)).all()
+        if not assertions:
+            typer.echo(f"No memory items for {target.name}.")
+            return
+        for item in assertions:
+            typer.echo(f"{item.kind} [{item.status}] {item.content}")
+            typer.echo(f"  ID: {item.id}; origin: {item.origin}; confirmed: {item.user_confirmed}")
+            if item.evidence_message_id:
+                evidence_message = session.get(ConversationMessage, item.evidence_message_id)
+                speaker = f" ({evidence_message.role})" if evidence_message else ""
+                typer.echo(f"  Evidence message{speaker}: {item.evidence_message_id}")
+            if item.evidence_ref:
+                typer.echo(f"  Evidence reference: {item.evidence_ref}")
+            supersession = session.get(AssertionSupersession, item.id)
+            if supersession:
+                typer.echo(f"  Superseded by: {supersession.replacement_assertion_id}")
+
+
+@memory_app.command("extract")
+def extract_memory(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Propose candidate memory from imported user and assistant messages."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        proposals = extract_proposals(session, target)
+        session.commit()
+        typer.echo(
+            f"Proposed {len(proposals)} memory item(s); none were accepted automatically."
+        )
+        for item in proposals:
+            typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+
+
+@memory_app.command("conflicts")
+def list_memory_conflicts(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Show possible conflicts among accepted memory without changing it."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        conflicts = find_conflict_candidates(session, target)
+        if not conflicts:
+            typer.echo(f"No likely conflicts found for {target.name}.")
+            return
+        typer.echo("Possible conflicts only; review both sources before changing memory.")
+        for candidate in conflicts:
+            first, second = candidate.first, candidate.second
+            typer.echo(f"\n{first.kind.title()} overlap: {', '.join(candidate.shared_subject)}")
+            typer.echo(f"  {first.id}: {first.content}")
+            typer.echo(f"  {second.id}: {second.content}")
+
+
+@memory_app.command("review")
+def review_memory(
+    assertion_id: str,
+    status: str = typer.Option(..., "--status", help="accepted or rejected."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Explicitly accept or reject a proposed memory item."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            item = review_assertion(session, target, assertion_id, status)
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(f"Memory item {item.id}: {item.status}; user review recorded.")
+
+
+@memory_app.command("supersede")
+def supersede_memory(
+    assertion_id: str,
+    replacement_id: str = typer.Option(..., "--with", help="Accepted replacement memory item ID."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Mark an accepted item as superseded by a newer accepted item."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            old, replacement = supersede_assertion(
+                session, target, assertion_id, replacement_id
+            )
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(
+            f"Memory item {old.id} superseded by {replacement.id}; history retained."
+        )
+
+
+@app.command("handoff")
+def create_handoff(
+    task: str = typer.Option(..., "--task", help="Task for the next AI session."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    budget: int = typer.Option(4000, "--budget", help="Approximate token budget."),
+    output: Path | None = typer.Option(None, "--output", help="Write Markdown to this path."),
+    force: bool = typer.Option(False, "--force", help="Replace an existing output file."),
+):
+    """Compile a task-specific handoff from accepted project memory."""
+    if output is not None and output.exists() and not force:
+        raise typer.BadParameter(
+            f"Output file already exists: {output}. Choose another path or pass --force."
+        )
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            result = compile_handoff(session, target, task, budget)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    if output is not None:
+        try:
+            output.write_text(result.markdown, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            raise typer.BadParameter(f"Could not write handoff: {exc}") from exc
+        typer.echo(f"Handoff written to {output} ({result.estimated_tokens} estimated tokens).")
+    else:
+        typer.echo(result.markdown, nl=False)
+
+
+@repo_app.command("inspect")
+def inspect_repo(
+    path: Path,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Record read-only Git and file-path evidence for a project."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            snapshot = inspect_repository(path)
+        except RepositoryInspectionError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        record = RepositorySnapshot(
+            project_id=target.id,
+            repository_path=str(snapshot.path),
+            head_commit=snapshot.head_commit,
+            branch=snapshot.branch,
+            changed_files=list(snapshot.changed_files),
+            files=list(snapshot.files),
+        )
+        session.add(record)
+        session.commit()
+        typer.echo(f"Repository evidence recorded: {snapshot.path}")
+        typer.echo(f"Branch: {snapshot.branch or '(detached HEAD)'}")
+        typer.echo(f"HEAD: {snapshot.head_commit}")
+        typer.echo(f"Working tree: {'dirty' if snapshot.changed_files else 'clean'}")
+        typer.echo(f"Changed paths: {len(snapshot.changed_files)}; visible files: {len(snapshot.files)}")
+        for file_path in snapshot.changed_files[:20]:
+            typer.echo(f"  changed: {file_path}")
+        if len(snapshot.changed_files) > 20:
+            typer.echo(f"  ... and {len(snapshot.changed_files) - 20} more changed paths")
+        typer.echo("No files were read or changed; no tests or commands from the repository were run.")
+
+
+@project_app.command("create")
+def create_project(name: str):
+    """Create a new project."""
+    cleaned_name = name.strip()
+
+    if not cleaned_name:
+        raise typer.BadParameter("Project name cannot be empty.")
+
+    if len(cleaned_name) > 120:
+        raise typer.BadParameter("Project name must be 120 characters or less.")
+
+    initialize_database()
+    Session = get_session_factory()
+
+    with Session() as session:
+        project = Project(name=cleaned_name)
+        session.add(project)
+
+        try:
+            session.commit()
+            session.refresh(project)
+        except IntegrityError:
+            session.rollback()
+            raise typer.BadParameter(
+                f"A project named '{cleaned_name}' already exists."
+            )
+
+        typer.echo(f"Project created: {project.name}")
+        typer.echo(f"Project ID: {project.id}")
+
+
+@project_app.command("list")
+def list_projects():
+    """List existing projects."""
+    initialize_database()
+    Session = get_session_factory()
+
+    with Session() as session:
+        projects = session.scalars(
+            select(Project).order_by(Project.created_at)
+        ).all()
+
+        if not projects:
+            typer.echo("No projects yet. Create one with 'relay project create'.")
+            return
+
+        for project in projects:
+            typer.echo(f"{project.name}  [{project.id}]")
 
 
 if __name__ == "__main__":

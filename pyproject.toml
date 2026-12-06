@@ -1,20 +1,21 @@
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "relay"
+name = "relay-context"
 version = "0.1.0"
-description = "Project continuity and AI context handoff tool"
-readme = "README.md"
+description = "Local-first AI project continuity engine"
 requires-python = ">=3.11"
 dependencies = [
     "typer>=0.12.0",
+    "sqlalchemy>=2.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    "pytest>=8.0.0",
 ]
 
 [project.scripts]
@@ -24,7 +25,5 @@ relay = "relay.cli.main:app"
 where = ["src"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
-
-[tool.setuptools.package-data]
-relay = ["py.typed"]

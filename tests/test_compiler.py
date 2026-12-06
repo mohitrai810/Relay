@@ -1,0 +1,183 @@
+import pytest
+from datetime import datetime, timezone
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from typer.testing import CliRunner
+
+from relay.cli.main import app
+from relay.compiler import compile_handoff
+from relay.database import Base
+from relay.memory import create_assertion, supersede_assertion
+from relay.models import Project, RepositorySnapshot
+
+
+@pytest.fixture
+def compiler_db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        project = Project(name="Relay compiler")
+        session.add(project)
+        session.flush()
+        yield session, project
+        session.rollback()
+    engine.dispose()
+
+
+def test_handoff_includes_mandatory_constraints_and_relevant_memory(compiler_db):
+    session, project = compiler_db
+    constraint = create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="Never disable TLS certificate verification.",
+        origin="user",
+    )
+    relevant = create_assertion(
+        session,
+        project,
+        kind="failure",
+        content="The previous rollback attempt failed because the backup was missing.",
+        origin="user",
+    )
+    irrelevant = create_assertion(
+        session,
+        project,
+        kind="fact",
+        content="The dashboard color is green.",
+        origin="user",
+    )
+    pending = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="This proposal has not been reviewed.",
+        origin="repository",
+        evidence_ref="src/rollback.py",
+    )
+
+    result = compile_handoff(session, project, "Implement rollback safety", budget=1000)
+
+    assert result.included_assertion_ids == (constraint.id, relevant.id)
+    assert "Never disable TLS" in result.markdown
+    assert "previous rollback attempt failed" in result.markdown
+    assert "dashboard color" not in result.markdown
+    assert "not been reviewed" not in result.markdown
+    assert "1 proposed memory item(s) await review" in result.markdown
+    assert "character-based estimate, not a model tokenizer" in result.markdown
+    assert pending.status == "proposed"
+    assert irrelevant.status == "accepted"
+
+
+def test_handoff_keeps_mandatory_items_when_the_budget_is_too_small(compiler_db):
+    session, project = compiler_db
+    item = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Keep a verified backup and never disable TLS verification." * 8,
+        origin="user",
+    )
+
+    result = compile_handoff(session, project, "Rollback", budget=100)
+
+    assert item.id in result.included_assertion_ids
+    assert "exceeded the requested budget" in result.markdown
+
+
+def test_handoff_rejects_empty_task_and_invalid_budget(compiler_db):
+    session, project = compiler_db
+    with pytest.raises(ValueError, match="Task text cannot be empty"):
+        compile_handoff(session, project, "  ")
+    with pytest.raises(ValueError, match="between 100 and 100000"):
+        compile_handoff(session, project, "Implement rollback", budget=10)
+
+
+def test_handoff_excludes_superseded_memory(compiler_db):
+    session, project = compiler_db
+    old = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use release 1 for rollback.",
+        origin="user",
+    )
+    current = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use release 2 for rollback.",
+        origin="user",
+    )
+    supersede_assertion(session, project, old.id, current.id)
+
+    result = compile_handoff(session, project, "Implement rollback", budget=1000)
+
+    assert old.id not in result.included_assertion_ids
+    assert current.id in result.included_assertion_ids
+    assert "Use release 1" not in result.markdown
+    assert "Use release 2" in result.markdown
+
+
+def test_handoff_includes_read_only_repository_evidence(compiler_db):
+    session, project = compiler_db
+    session.add(
+        RepositorySnapshot(
+            project_id=project.id,
+            repository_path="C:/work/demo",
+            head_commit="a" * 40,
+            branch="main",
+            changed_files=["src/rollback.py"],
+            files=["src/rollback.py", "src/rollback_safety.py", "README.md"],
+            inspected_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+        )
+    )
+
+    result = compile_handoff(session, project, "Implement rollback safety", budget=1000)
+
+    assert "Repository evidence" in result.markdown
+    assert "`main` at `" + "a" * 40 in result.markdown
+    assert "Working tree was dirty; 1 changed path" in result.markdown
+    assert "`src/rollback.py`" in result.markdown
+    assert "`src/rollback\\_safety.py`" in result.markdown
+    assert "file contents were not read" in result.markdown
+    assert "did not run tests" in result.markdown
+
+
+def test_handoff_marks_repository_state_unknown_without_inspection(compiler_db):
+    session, project = compiler_db
+
+    result = compile_handoff(session, project, "Implement rollback", budget=1000)
+
+    assert "No repository inspection has been recorded" in result.markdown
+    assert "File and test state are unknown" in result.markdown
+
+
+def test_handoff_cli_writes_without_silently_overwriting(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Compiler CLI"]).exit_code == 0
+    assert runner.invoke(
+        app,
+        [
+            "memory", "add", "--project", "Compiler CLI", "--kind", "constraint",
+            "--text", "Keep a verified rollback backup.",
+        ],
+    ).exit_code == 0
+
+    output = tmp_path / "HANDOFF.md"
+    args = [
+        "handoff", "--project", "Compiler CLI", "--task", "Implement rollback",
+        "--output", str(output),
+    ]
+    first = runner.invoke(app, args)
+    assert first.exit_code == 0, first.output
+    assert "Keep a verified rollback backup." in output.read_text(encoding="utf-8")
+    assert "Implement rollback\n\n## Accepted constraints" in output.read_text(encoding="utf-8")
+
+    refused = runner.invoke(app, args)
+    assert refused.exit_code != 0
+    assert "already exists" in refused.output
+
+    replaced = runner.invoke(app, [*args, "--force"])
+    assert replaced.exit_code == 0, replaced.output

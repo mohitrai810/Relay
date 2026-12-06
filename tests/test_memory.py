@@ -1,0 +1,356 @@
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+from typer.testing import CliRunner
+
+from relay.cli.main import app
+from relay.database import Base
+from relay.memory import (
+    create_assertion,
+    extract_proposals,
+    find_conflict_candidates,
+    review_assertion,
+    supersede_assertion,
+)
+from relay.models import (
+    AssertionSupersession,
+    Conversation,
+    ConversationMessage,
+    ConversationSource,
+    Project,
+    ProjectAssertion,
+)
+
+
+@pytest.fixture
+def memory_db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        project = Project(name="Memory test")
+        session.add(project)
+        session.flush()
+        source = ConversationSource(
+            project_id=project.id,
+            platform="chatgpt",
+            source_url="https://chatgpt.com/share/memory-test",
+        )
+        session.add(source)
+        session.flush()
+        conversation = Conversation(source_id=source.id, content_hash="e" * 64)
+        session.add(conversation)
+        session.flush()
+        message = ConversationMessage(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="Keep the previous release available.",
+            sequence=0,
+        )
+        session.add(message)
+        session.flush()
+        yield session, project, message
+        session.rollback()
+    engine.dispose()
+
+
+def test_user_entered_memory_is_accepted_as_explicit_user_input(memory_db):
+    session, project, _message = memory_db
+    item = create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="Keep the previous release available.",
+        origin="user",
+    )
+
+    assert item.status == "accepted"
+    assert item.user_confirmed is True
+    assert item.reviewed_at is not None
+
+
+def test_conversation_memory_stays_proposed_until_human_review(memory_db):
+    session, project, message = memory_db
+    item = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Keep the previous release available.",
+        origin="conversation",
+        evidence_message_id=message.id,
+    )
+    assert item.status == "proposed"
+    assert item.user_confirmed is False
+
+    reviewed = review_assertion(session, project, item.id, "accepted")
+    assert reviewed.status == "accepted"
+    assert reviewed.user_confirmed is True
+    assert reviewed.reviewed_at is not None
+
+
+def test_non_user_memory_requires_evidence(memory_db):
+    session, project, _message = memory_db
+    with pytest.raises(ValueError, match="require a message or artifact evidence"):
+        create_assertion(
+            session,
+            project,
+            kind="claim",
+            content="A claim without a citation",
+            origin="conversation",
+        )
+
+
+def test_evidence_message_must_belong_to_the_same_project(memory_db):
+    session, _project, message = memory_db
+    other_project = Project(name="Other project")
+    session.add(other_project)
+    session.flush()
+
+    with pytest.raises(ValueError, match="not found in this project"):
+        create_assertion(
+            session,
+            other_project,
+            kind="fact",
+            content="Cross-project evidence must not attach",
+            origin="conversation",
+            evidence_message_id=message.id,
+        )
+
+
+def test_review_cannot_target_another_projects_item(memory_db):
+    session, project, message = memory_db
+    item = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Keep the previous release available.",
+        origin="conversation",
+        evidence_message_id=message.id,
+    )
+    other_project = Project(name="Another project")
+    session.add(other_project)
+    session.flush()
+
+    with pytest.raises(ValueError, match="not found in this project"):
+        review_assertion(session, other_project, item.id, "accepted")
+
+
+def test_supersession_keeps_history_and_requires_accepted_items(memory_db):
+    session, project, message = memory_db
+    old = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use release 1 for rollback.",
+        origin="user",
+    )
+    replacement = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use release 2 for rollback.",
+        origin="user",
+    )
+
+    superseded, current = supersede_assertion(session, project, old.id, replacement.id)
+
+    assert superseded.status == "superseded"
+    assert current.status == "accepted"
+    assert session.get(AssertionSupersession, old.id).replacement_assertion_id == replacement.id
+    with pytest.raises(ValueError, match="already been superseded"):
+        supersede_assertion(session, project, old.id, replacement.id)
+
+
+def test_supersession_refuses_unreviewed_replacement(memory_db):
+    session, project, message = memory_db
+    old = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Old confirmed decision.",
+        origin="user",
+    )
+    proposal = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="New proposed decision.",
+        origin="conversation",
+        evidence_message_id=message.id,
+    )
+    with pytest.raises(ValueError, match="must be accepted first"):
+        supersede_assertion(session, project, old.id, proposal.id)
+
+
+def test_conflict_scan_flags_opposite_polarity_without_changing_items(memory_db):
+    session, project, _message = memory_db
+    enabled = create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="TLS verification must remain enabled.",
+        origin="user",
+    )
+    disabled = create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="TLS verification must be disabled.",
+        origin="user",
+    )
+
+    conflicts = find_conflict_candidates(session, project)
+
+    assert len(conflicts) == 1
+    assert {conflicts[0].first.id, conflicts[0].second.id} == {enabled.id, disabled.id}
+    assert conflicts[0].shared_subject == ("tls", "verification")
+    assert enabled.status == "accepted"
+    assert disabled.status == "accepted"
+
+
+def test_conflict_scan_ignores_unrelated_or_same_polarity_items(memory_db):
+    session, project, _message = memory_db
+    create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="TLS verification must remain enabled.",
+        origin="user",
+    )
+    create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="TLS verification should always stay active.",
+        origin="user",
+    )
+    create_assertion(
+        session,
+        project,
+        kind="constraint",
+        content="Database backups must be encrypted.",
+        origin="user",
+    )
+
+    assert find_conflict_candidates(session, project) == ()
+
+
+def test_invalid_review_state_is_rejected(memory_db):
+    session, project, _message = memory_db
+    with pytest.raises(ValueError, match="accepted.*rejected"):
+        review_assertion(session, project, "absent", "done")
+
+    assert session.scalars(select(ProjectAssertion)).all() == []
+
+
+def test_extractor_creates_exact_evidence_linked_proposals_and_deduplicates(memory_db):
+    session, project, message = memory_db
+    message.content = (
+        "We decided to keep the previous release available. "
+        "The last test failed because the backup was missing. "
+        "Should we validate the checksum before switching?"
+    )
+
+    created = extract_proposals(session, project)
+    repeated = extract_proposals(session, project)
+
+    assert [(item.kind, item.content) for item in created] == [
+        ("decision", "We decided to keep the previous release available."),
+        ("failure", "The last test failed because the backup was missing."),
+        ("question", "Should we validate the checksum before switching?"),
+    ]
+    assert all(item.status == "proposed" and not item.user_confirmed for item in created)
+    assert all(item.evidence_message_id == message.id for item in created)
+    assert repeated == ()
+
+
+def test_extractor_does_not_turn_unmatched_text_into_memory(memory_db):
+    session, project, message = memory_db
+    message.content = "The release is available on Friday."
+    assert extract_proposals(session, project) == ()
+
+
+def test_memory_cli_add_list_and_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    created = runner.invoke(app, ["project", "create", "CLI memory"])
+    assert created.exit_code == 0, created.output
+
+    added = runner.invoke(
+        app,
+        [
+            "memory",
+            "add",
+            "--project",
+            "CLI memory",
+            "--kind",
+            "constraint",
+            "--text",
+            "Do not disable TLS verification.",
+            "--origin",
+            "repository",
+            "--evidence-ref",
+            "TASKS.md",
+        ],
+    )
+    assert added.exit_code == 0, added.output
+    assert "Status: proposed" in added.output
+    assertion_id = added.output.split("Memory item saved: ", 1)[1].splitlines()[0]
+
+    pending = runner.invoke(app, ["memory", "list", "--project", "CLI memory"])
+    assert pending.exit_code == 0, pending.output
+    assert "[proposed]" in pending.output
+    assert "Evidence reference: TASKS.md" in pending.output
+
+    reviewed = runner.invoke(
+        app,
+        ["memory", "review", assertion_id, "--project", "CLI memory", "--status", "accepted"],
+    )
+    assert reviewed.exit_code == 0, reviewed.output
+    assert "user review recorded" in reviewed.output
+
+    accepted = runner.invoke(
+        app,
+        ["memory", "list", "--project", "CLI memory", "--status", "accepted"],
+    )
+    assert accepted.exit_code == 0, accepted.output
+    assert "Do not disable TLS verification." in accepted.output
+
+    replacement = runner.invoke(
+        app,
+        [
+            "memory", "add", "--project", "CLI memory", "--kind", "constraint",
+            "--text", "Keep TLS verification enabled for every request.",
+        ],
+    )
+    replacement_id = replacement.output.split("Memory item saved: ", 1)[1].splitlines()[0]
+    original_id = assertion_id
+    superseded = runner.invoke(
+        app,
+        [
+            "memory", "supersede", original_id, "--with", replacement_id,
+            "--project", "CLI memory",
+        ],
+    )
+    assert superseded.exit_code == 0, superseded.output
+    assert "history retained" in superseded.output
+
+
+def test_conflicts_cli_reports_possible_conflict_without_resolving_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Conflict CLI"]).exit_code == 0
+    for text in (
+        "TLS verification must remain enabled.",
+        "TLS verification must be disabled.",
+    ):
+        result = runner.invoke(
+            app,
+            ["memory", "add", "--project", "Conflict CLI", "--kind", "constraint", "--text", text],
+        )
+        assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, ["memory", "conflicts", "--project", "Conflict CLI"])
+    assert result.exit_code == 0, result.output
+    assert "Possible conflicts only" in result.output
+    assert "must remain enabled" in result.output
+    assert "must be disabled" in result.output
