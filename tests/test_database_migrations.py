@@ -4,6 +4,7 @@ from relay.database import (
     _ensure_assertion_state_columns,
     _ensure_repository_evidence_line_columns,
     _ensure_conversation_parser_version_column,
+    _ensure_source_diagnostic_columns,
 )
 
 
@@ -60,4 +61,26 @@ def test_existing_conversations_get_optional_parser_version_column():
         assert connection.execute(text(
             "SELECT parser_version FROM conversations WHERE id='old-chat'"
         )).scalar_one() is None
+    engine.dispose()
+
+
+def test_existing_sources_get_optional_fetch_diagnostic_columns():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE conversation_sources (id VARCHAR(36) PRIMARY KEY)"
+        ))
+        connection.execute(text(
+            "INSERT INTO conversation_sources (id) VALUES ('old-source')"
+        ))
+
+    _ensure_source_diagnostic_columns(engine)
+
+    columns = {column["name"] for column in inspect(engine).get_columns("conversation_sources")}
+    assert {"last_checked_at", "last_error"} <= columns
+    with engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT last_checked_at, last_error FROM conversation_sources WHERE id='old-source'"
+        )).one()
+    assert row == (None, None)
     engine.dispose()

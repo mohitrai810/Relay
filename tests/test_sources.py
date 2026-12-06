@@ -284,6 +284,7 @@ def test_source_parse_returns_failure_for_unrecognized_page(tmp_path, monkeypatc
     listed = runner.invoke(app, ["source", "list", "--project", "Parse failure"])
     assert listed.exit_code == 0, listed.output
     assert "[parse_failed]" in listed.output
+    assert "Last error: Parse failed:" in listed.output
 
 
 def test_source_fetch_failure_is_persisted_for_review(tmp_path, monkeypatch):
@@ -305,6 +306,8 @@ def test_source_fetch_failure_is_persisted_for_review(tmp_path, monkeypatch):
     listed = runner.invoke(app, ["source", "list", "--project", "Fetch failure"])
     assert listed.exit_code == 0, listed.output
     assert "[fetch_failed]" in listed.output
+    assert "Last checked:" in listed.output
+    assert "Last error: simulated network failure" in listed.output
 
 
 def test_source_import_fetches_and_parses_in_one_command(tmp_path, monkeypatch):
