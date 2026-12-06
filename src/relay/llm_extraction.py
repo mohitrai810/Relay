@@ -76,6 +76,7 @@ class LLMExtractionResult:
     proposals: tuple
     messages_scanned: int
     batches: int
+    rejected_items: int
 
 
 @dataclass(frozen=True)
@@ -387,7 +388,41 @@ def _batches(messages: list[_Message]):
         yield batch
 
 
-def _validated_items(raw: str, messages: list[_Message]) -> list[dict[str, str]]:
+def _normalize_whitespace_with_spans(text: str) -> tuple[str, list[tuple[int, int]]]:
+    normalized: list[str] = []
+    spans: list[tuple[int, int]] = []
+    for index, char in enumerate(text):
+        if char.isspace():
+            if normalized and normalized[-1] == " ":
+                spans[-1] = (spans[-1][0], index + 1)
+            elif normalized:
+                normalized.append(" ")
+                spans.append((index, index + 1))
+        else:
+            normalized.append(char)
+            spans.append((index, index + 1))
+    if normalized and normalized[-1] == " ":
+        normalized.pop()
+        spans.pop()
+    return "".join(normalized), spans
+
+
+def _find_source_excerpt(quote: str, source: str) -> str | None:
+    """Match exact text modulo whitespace, then return the original source slice."""
+    normalized_quote, _ = _normalize_whitespace_with_spans(quote.strip())
+    normalized_source, spans = _normalize_whitespace_with_spans(source)
+    if not normalized_quote:
+        return None
+    start = normalized_source.find(normalized_quote)
+    if start < 0:
+        return None
+    end_index = start + len(normalized_quote) - 1
+    return source[spans[start][0]:spans[end_index][1]]
+
+
+def _validated_items(
+    raw: str, messages: list[_Message]
+) -> tuple[list[dict[str, str]], int]:
     try:
         result = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -397,9 +432,11 @@ def _validated_items(raw: str, messages: list[_Message]) -> list[dict[str, str]]
     by_id = {message.id: message for message in messages}
     accepted: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
+    rejected = 0
     for item in result["items"]:
         if not isinstance(item, dict) or set(item) != {"kind", "content", "source_message_id"}:
-            raise LLMExtractionError("Model output contained an item outside Relay's memory schema.")
+            rejected += 1
+            continue
         kind, content, source_id = item["kind"], item["content"], item["source_message_id"]
         if (
             not isinstance(kind, str)
@@ -407,20 +444,22 @@ def _validated_items(raw: str, messages: list[_Message]) -> list[dict[str, str]]
             or not isinstance(content, str)
             or not isinstance(source_id, str)
         ):
-            raise LLMExtractionError("Model output contained invalid memory fields.")
+            rejected += 1
+            continue
         cleaned = content.strip()
         if len(cleaned) < 12 or len(cleaned) > 4000:
-            raise LLMExtractionError("Model output contained memory text outside the allowed length.")
+            rejected += 1
+            continue
         source = by_id.get(source_id)
-        if source is None or cleaned not in source.content:
-            raise LLMExtractionError(
-                "Model output cited a missing message or text that is not an exact source excerpt."
-            )
-        key = (kind, cleaned, source_id)
+        excerpt = _find_source_excerpt(cleaned, source.content) if source is not None else None
+        if excerpt is None or len(excerpt) > 4000:
+            rejected += 1
+            continue
+        key = (kind, excerpt, source_id)
         if key not in seen:
             seen.add(key)
-            accepted.append({"kind": kind, "content": cleaned, "source_message_id": source_id})
-    return accepted
+            accepted.append({"kind": kind, "content": excerpt, "source_message_id": source_id})
+    return accepted, rejected
 
 
 def extract_llm_proposals(
@@ -464,6 +503,7 @@ def extract_llm_proposals(
     messages = [_Message(row.id, row.role, row.content) for row in rows]
     created = []
     batches_processed = 0
+    rejected_items = 0
     for batch in _batches(messages):
         payload = json.dumps(
             [{"message_id": item.id, "role": item.role, "text": item.content} for item in batch],
@@ -474,7 +514,8 @@ def extract_llm_proposals(
             if completion is not None
             else _complete_chat(provider, model, token, payload)
         )
-        items = _validated_items(raw, batch)
+        items, rejected = _validated_items(raw, batch)
+        rejected_items += rejected
         for item in items:
             existing = session.scalar(
                 select(ProjectAssertion.id).where(
@@ -502,4 +543,6 @@ def extract_llm_proposals(
         )
         session.flush()
         batches_processed += 1
-    return LLMExtractionResult(tuple(created), len(messages), batches_processed)
+    return LLMExtractionResult(
+        tuple(created), len(messages), batches_processed, rejected_items
+    )

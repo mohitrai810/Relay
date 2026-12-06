@@ -20,6 +20,7 @@ class LLMExtractionMetrics:
     false_negatives: tuple[tuple[str, str], ...]
     precision: float
     recall: float
+    rejected_items: int
 
 
 def evaluate_llm_fixture(
@@ -67,6 +68,7 @@ def evaluate_llm_fixture(
                 expected.add((label["kind"], label["content"]))
 
     predicted: set[tuple[str, str]] = set()
+    rejected_items = 0
     complete = completion or _complete_chat
     for batch in _batches(messages):
         user_payload = json.dumps(
@@ -74,10 +76,9 @@ def evaluate_llm_fixture(
             ensure_ascii=False,
         )
         raw = complete(provider, model, token, user_payload)
-        predicted.update(
-            (item["kind"], item["content"])
-            for item in _validated_items(raw, batch)
-        )
+        valid_items, rejected = _validated_items(raw, batch)
+        rejected_items += rejected
+        predicted.update((item["kind"], item["content"]) for item in valid_items)
 
     true_positives = expected & predicted
     false_positives = tuple(sorted(predicted - expected))
@@ -85,5 +86,6 @@ def evaluate_llm_fixture(
     precision = len(true_positives) / len(predicted) if predicted else 0.0
     recall = len(true_positives) / len(expected) if expected else 0.0
     return LLMExtractionMetrics(
-        len(true_positives), false_positives, false_negatives, precision, recall
+        len(true_positives), false_positives, false_negatives, precision, recall,
+        rejected_items,
     )

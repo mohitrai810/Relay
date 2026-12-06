@@ -50,7 +50,8 @@ def main() -> None:
     print(f"Labeled fixture: {args.fixture}; metrics apply only to this dataset.")
     print(
         f"TP={metrics.true_positives} FP={len(metrics.false_positives)} "
-        f"FN={len(metrics.false_negatives)} precision={metrics.precision:.3f} "
+        f"FN={len(metrics.false_negatives)} rejected={metrics.rejected_items} "
+        f"precision={metrics.precision:.3f} "
         f"recall={metrics.recall:.3f}"
     )
     for kind, content in metrics.false_positives:
