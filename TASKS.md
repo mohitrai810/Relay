@@ -73,6 +73,10 @@ early CLI foundation, not a validated continuity product.
 - `relay conversation import-chatgpt-transcript - ...` reads a copied transcript
   from standard input, allowing PowerShell clipboard piping without a temporary
   transcript file. The same 10 MiB limit and role validation apply.
+- `relay conversation import-transcript` imports provider-neutral copied text
+  using standalone `User:` and `Assistant:` lines, associated with a recognized
+  ChatGPT, Claude, or Gemini share URL. It is a local normalized-text path and
+  does not claim to parse native clipboard formats or fetch the link.
 - The `memory` commands store user-confirmed statements as accepted and
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the

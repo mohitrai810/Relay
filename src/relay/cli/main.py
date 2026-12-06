@@ -17,6 +17,8 @@ from relay.chatgpt_transcript import (
     ChatGPTTranscriptError,
     import_chatgpt_transcript,
     import_chatgpt_transcript_data,
+    import_labeled_transcript,
+    import_labeled_transcript_data,
 )
 from relay.fetcher import FetchError, fetch_shared_page
 from relay.models import (
@@ -587,6 +589,37 @@ def import_chatgpt_transcript_text(
             raise typer.BadParameter(str(exc)) from exc
     typer.echo(
         f"ChatGPT transcript imported locally: {stats.created} new, {stats.updated} updated, "
+        f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
+    )
+
+
+@conversation_app.command("import-transcript")
+def import_labeled_transcript_text(
+    path: str,
+    source_url: str = typer.Option(..., "--source-url", help="Recognized share URL for provenance."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Import a local or piped transcript with standalone User:/Assistant: labels."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            if path == "-":
+                text = sys.stdin.read(MAX_TRANSCRIPT_BYTES + 1)
+                stats = import_labeled_transcript_data(
+                    text.encode("utf-8"), source_url, session, target
+                )
+            else:
+                stats = import_labeled_transcript(Path(path), source_url, session, target)
+            session.commit()
+        except ChatGPTTranscriptError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"Transcript imported locally: {stats.created} new, {stats.updated} updated, "
         f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
     )
 
