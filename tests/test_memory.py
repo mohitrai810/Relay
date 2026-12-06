@@ -302,6 +302,7 @@ def test_invalid_review_state_is_rejected(memory_db):
 
 def test_extractor_creates_exact_evidence_linked_proposals_and_deduplicates(memory_db):
     session, project, message = memory_db
+    message.role = "user"
     message.content = (
         "We decided to keep the previous release available. "
         "The last test failed because the backup was missing. "
@@ -323,6 +324,7 @@ def test_extractor_creates_exact_evidence_linked_proposals_and_deduplicates(memo
 
 def test_extractor_does_not_turn_unmatched_text_into_memory(memory_db):
     session, project, message = memory_db
+    message.role = "user"
     message.content = "The release is available on Friday."
     assert extract_proposals(session, project) == ()
 
@@ -331,6 +333,7 @@ def test_extractor_scans_only_new_messages_and_rescans_on_ruleset_change(
     memory_db, monkeypatch
 ):
     session, project, message = memory_db
+    message.role = "user"
     message.content = "We decided to keep old versions available."
     first = extract_proposals(session, project)
     assert len(first) == 1
@@ -351,9 +354,30 @@ def test_extractor_scans_only_new_messages_and_rescans_on_ruleset_change(
     assert later[0].evidence_message_id == new_message.id
     assert session.query(ExtractionScan).count() == 2
 
-    monkeypatch.setattr("relay.memory.EXTRACTION_RULESET_VERSION", "heuristic-v2")
+    monkeypatch.setattr("relay.memory.EXTRACTION_RULESET_VERSION", "heuristic-v3")
     assert extract_proposals(session, project) == ()  # Existing assertions remain deduplicated.
     assert session.query(ExtractionScan).count() == 4
+
+
+def test_extractor_uses_user_messages_by_default_and_assistant_is_opt_in(memory_db):
+    session, project, message = memory_db
+    message.content = "We decided to keep the previous release available."
+
+    assert extract_proposals(session, project) == ()
+    assert len(extract_proposals(session, project, include_assistant=True)) == 1
+    assert extract_proposals(session, project, include_assistant=True) == ()
+
+
+def test_extractor_recognizes_error_tokens_in_user_reported_failures(memory_db):
+    session, project, message = memory_db
+    message.role = "user"
+    message.content = "The request returned CERTIFICATE_VERIFY_FAILED on this laptop."
+
+    proposals = extract_proposals(session, project)
+
+    assert [(item.kind, item.content) for item in proposals] == [
+        ("failure", "The request returned CERTIFICATE_VERIFY_FAILED on this laptop.")
+    ]
 
 
 def test_memory_cli_add_list_and_review(tmp_path, monkeypatch):

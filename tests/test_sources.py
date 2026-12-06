@@ -201,11 +201,17 @@ def test_source_parse_command_imports_fixture_and_is_idempotent(tmp_path, monkey
     assert "Verify it before switching." in shown.output
     assert "user-1" in shown.output
 
-    extracted = runner.invoke(app, ["memory", "extract", "--project", "Parser test"])
+    extracted = runner.invoke(
+        app,
+        ["memory", "extract", "--include-assistant", "--project", "Parser test"],
+    )
     assert extracted.exit_code == 0, extracted.output
     assert "Proposed 2 memory item(s); none were accepted automatically." in extracted.output
     assert "Keep the previous release available." in extracted.output
-    again = runner.invoke(app, ["memory", "extract", "--project", "Parser test"])
+    again = runner.invoke(
+        app,
+        ["memory", "extract", "--include-assistant", "--project", "Parser test"],
+    )
     assert again.exit_code == 0, again.output
     assert "Proposed 0 memory item(s)" in again.output
 

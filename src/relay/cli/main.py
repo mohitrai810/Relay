@@ -622,15 +622,22 @@ def list_memory(
 @memory_app.command("extract")
 def extract_memory(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
+    include_assistant: bool = typer.Option(
+        False,
+        "--include-assistant",
+        help="Also propose candidates from assistant replies; these remain unreviewed.",
+    ),
 ):
-    """Propose candidate memory from imported user and assistant messages."""
+    """Propose candidate memory from imported user messages for human review."""
     initialize_database()
     Session = get_session_factory()
     with Session() as session:
         target = _find_project(session, project.strip())
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
-        proposals = extract_proposals(session, target)
+        proposals = extract_proposals(
+            session, target, include_assistant=include_assistant
+        )
         session.commit()
         typer.echo(
             f"Proposed {len(proposals)} memory item(s); none were accepted automatically."

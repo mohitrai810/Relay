@@ -63,7 +63,9 @@ def evaluate_fixture(path: Path = FIXTURE) -> ExtractionMetrics:
                 )
             session.flush()
 
-            proposed = extract_proposals(session, project)
+            # This synthetic benchmark explicitly covers both user decisions
+            # and assistant-origin candidates; the normal CLI defaults to users.
+            proposed = extract_proposals(session, project, include_assistant=True)
             predicted = {(item.kind, item.content) for item in proposed}
             true_positives = expected & predicted
             false_positives = tuple(sorted(predicted - expected))
@@ -79,7 +81,10 @@ def evaluate_fixture(path: Path = FIXTURE) -> ExtractionMetrics:
 
 def main() -> None:
     metrics = evaluate_fixture()
-    print("Synthetic labeled fixture; these metrics are not real-project validation.")
+    print(
+        "Synthetic labeled fixture covering both roles; these metrics are not "
+        "real-project validation."
+    )
     print(
         f"TP={metrics.true_positives} FP={len(metrics.false_positives)} "
         f"FN={len(metrics.false_negatives)} "
