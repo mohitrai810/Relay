@@ -54,6 +54,8 @@ relay project list
 relay source detect "https://chatgpt.com/share/example"
 relay source add "https://chatgpt.com/share/example" --project Migrato
 relay source list --project Migrato
+relay source delete <source-id> --project Migrato
+relay project delete Migrato
 relay source fetch --project Migrato
 relay source parse --project Migrato
 relay conversation import-chatgpt-json C:\path\to\conversations.json --project Migrato
@@ -76,6 +78,13 @@ local Relay database. Parsing is a separate step, currently supported only for
 ChatGPT pages matching the marker format described above. Use fetch only with
 links you are authorized to access. Unsupported redirects and non-HTML
 responses are refused.
+
+Deleting a source prompts before removing its local snapshot and parsed
+transcript, along with memory items whose evidence points to that transcript.
+Deleting a project removes all associated sources, transcripts, memory, and
+repository evidence. Add `--yes` to either delete command to confirm without a
+prompt. User-entered memory that is not tied to a deleted transcript remains
+when deleting only a source.
 
 When direct shared-page retrieval does not expose a transcript, the offline
 ChatGPT JSON export importer can be used as a fallback. It reads only the path

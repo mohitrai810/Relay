@@ -14,6 +14,12 @@ early CLI foundation, not a validated continuity product.
 - `relay source add <url> --project <name-or-id>` saves a recognized link, and
   `relay source list --project <name-or-id>` lists it. Repeated adds are
   deduplicated per project; saved links are still pending and unfetched.
+- `relay source delete <source-id> --project <name-or-id>` explicitly removes a
+  saved source, its local snapshot and parsed transcript, plus memory items
+  evidenced by that transcript. Source listings include IDs for this purpose.
+- `relay project delete <name-or-id>` removes the project and all its local
+  sources, snapshots, transcripts, memory, supersession links, and repository
+  evidence. Both deletion commands prompt before acting; `--yes` confirms them.
 - `relay source fetch --project <name-or-id>` retrieves bounded HTML using
   HTTPS with verified certificates, public-IP DNS validation and pinned IP
   connections. It stores the latest local snapshot; it does not parse chats.
