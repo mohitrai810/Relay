@@ -240,3 +240,24 @@ def test_source_parse_returns_failure_for_unrecognized_page(tmp_path, monkeypatc
     listed = runner.invoke(app, ["source", "list", "--project", "Parse failure"])
     assert listed.exit_code == 0, listed.output
     assert "[parse_failed]" in listed.output
+
+
+def test_source_fetch_failure_is_persisted_for_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Fetch failure"]).exit_code == 0
+    assert runner.invoke(
+        app,
+        ["source", "add", "https://chatgpt.com/share/fetch-failure", "--project", "Fetch failure"],
+    ).exit_code == 0
+
+    def fail_fetch(_url):
+        raise FetchError("simulated network failure")
+
+    monkeypatch.setattr("relay.cli.main.fetch_shared_page", fail_fetch)
+    fetched = runner.invoke(app, ["source", "fetch", "--project", "Fetch failure"])
+    assert fetched.exit_code == 1
+    assert "simulated network failure" in fetched.output
+    listed = runner.invoke(app, ["source", "list", "--project", "Fetch failure"])
+    assert listed.exit_code == 0, listed.output
+    assert "[fetch_failed]" in listed.output

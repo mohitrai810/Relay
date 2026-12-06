@@ -276,6 +276,7 @@ def fetch_sources(
             return
 
         for source in sources:
+            source_id = source.id
             try:
                 page = fetch_shared_page(source.source_url)
                 snapshot = session.get(SourceSnapshot, source.id)
@@ -293,8 +294,12 @@ def fetch_sources(
                 )
             except FetchError as exc:
                 session.rollback()
+                failed_source = session.get(ConversationSource, source_id)
+                if failed_source is not None:
+                    failed_source.status = "fetch_failed"
+                    session.commit()
                 failures += 1
-                typer.echo(f"Could not fetch {source.id}: {exc}", err=True)
+                typer.echo(f"Could not fetch {source_id}: {exc}", err=True)
     if failures:
         raise typer.Exit(code=1)
 
