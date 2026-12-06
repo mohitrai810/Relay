@@ -1,5 +1,6 @@
-"""Run deterministic extraction metrics on the labeled synthetic fixture."""
+"""Run deterministic extraction metrics on a labeled local or synthetic fixture."""
 
+import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -29,6 +30,9 @@ def evaluate_fixture(path: Path = FIXTURE) -> ExtractionMetrics:
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list) or not items:
         raise ValueError("Evaluation fixture must contain a non-empty items array.")
+    include_assistant = payload.get("include_assistant", False)
+    if not isinstance(include_assistant, bool):
+        raise ValueError("Fixture include_assistant must be true or false.")
 
     expected = {
         (entry["kind"], entry["content"])
@@ -63,9 +67,9 @@ def evaluate_fixture(path: Path = FIXTURE) -> ExtractionMetrics:
                 )
             session.flush()
 
-            # This synthetic benchmark explicitly covers both user decisions
-            # and assistant-origin candidates; the normal CLI defaults to users.
-            proposed = extract_proposals(session, project, include_assistant=True)
+            proposed = extract_proposals(
+                session, project, include_assistant=include_assistant
+            )
             predicted = {(item.kind, item.content) for item in proposed}
             true_positives = expected & predicted
             false_positives = tuple(sorted(predicted - expected))
@@ -80,11 +84,14 @@ def evaluate_fixture(path: Path = FIXTURE) -> ExtractionMetrics:
 
 
 def main() -> None:
-    metrics = evaluate_fixture()
-    print(
-        "Synthetic labeled fixture covering both roles; these metrics are not "
-        "real-project validation."
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", nargs="?", type=Path, default=FIXTURE)
+    args = parser.parse_args()
+    metrics = evaluate_fixture(args.fixture)
+    if args.fixture.resolve() == FIXTURE.resolve():
+        print("Synthetic labeled fixture; these metrics are not real-project validation.")
+    else:
+        print(f"Labeled fixture: {args.fixture}; metrics apply only to this dataset.")
     print(
         f"TP={metrics.true_positives} FP={len(metrics.false_positives)} "
         f"FN={len(metrics.false_negatives)} "

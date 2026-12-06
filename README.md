@@ -39,14 +39,17 @@ Python 3.11 or newer is required.
 python -m pip install -e ".[dev]"
 relay --help
 python -m tools.evaluate_extraction
+python -m tools.evaluate_extraction C:\path\to\private-labeled-fixture.json
 python -m tools.evaluate_conflicts
 python -m tools.evaluate_handoff
 python -m tools.evaluate_comparison tests/fixtures/comparison_eval_synthetic.json
 python -m tools.prepare_study --template study/rollback.json --task "Implement rollback safety" --budget 4000
 ```
 
-The extraction evaluation uses a small manually labeled synthetic fixture. It
-is a regression aid, not evidence of performance on real project conversations.
+The extraction evaluation uses a small manually labeled synthetic fixture by
+default. Pass a local JSON fixture path to evaluate private real-project data;
+the evaluator does not store or copy that input. Metrics apply only to the
+messages and labels in that fixture and are not a broad product-accuracy claim.
 The conflict evaluation is also synthetic and is not a real-world accuracy measure.
 The handoff evaluator checks a synthetic task at 4,000 tokens for required
 memory coverage and excluded proposals; it does not replace a developer study.

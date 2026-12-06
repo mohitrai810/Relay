@@ -142,9 +142,10 @@ early CLI foundation, not a validated continuity product.
    corporate-network check remains outstanding.
 3. Expand extraction evaluation to a manually labeled real-project fixture
    and reduce false positives before enabling model suggestions. A private
-   spot check on the imported share conversation showed user-only mode proposing
-   its reported SSL failure while leaving assistant code examples unscanned;
-   this is one case, not a general accuracy result.
+   labeled spot check of the imported share conversation (3 user messages)
+   scored 1 TP, 0 FP, 0 FN for the user-reported SSL failure. This is one case,
+   not a general accuracy result; the full conversation and labels remain under
+   local app data, outside Git.
 4. Run a beta with 5–10 developers; compare handoffs with conventional summaries
    at equal budgets and measure decision recall, false-completion rate, and
    continuation quality.
