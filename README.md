@@ -80,6 +80,7 @@ relay source fetch --project Migrato
 relay source parse --project Migrato
 relay source import --project Migrato
 relay conversation import-chatgpt-json C:\path\to\conversations.json --project Migrato
+relay conversation import-chatgpt-transcript C:\path\to\copied-transcript.txt --source-url "https://chatgpt.com/share/example" --project Migrato
 relay conversation list --project Migrato
 relay conversation search "rollback backup" --project Migrato
 relay conversation show <conversation-id> --project Migrato
@@ -103,6 +104,13 @@ local Relay database. Parsing is a separate step, currently supported only for
 ChatGPT pages matching the marker format described above. Use fetch only with
 links you are authorized to access. Unsupported redirects and non-HTML
 responses are refused.
+
+When a public share page renders only in a browser, copy its visible transcript
+to a UTF-8 text file and use `conversation import-chatgpt-transcript` with the
+original share URL. The importer accepts `You said:` and `ChatGPT said:` role
+labels, stores normalized message text locally, and does not execute page code.
+This text format has no provider message IDs or timestamps, so Relay leaves
+those fields unknown.
 
 `source import` runs the fetch and parse steps in order for the project's
 saved links. If any fetch fails, it stops before parsing so older snapshots
