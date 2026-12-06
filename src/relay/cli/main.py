@@ -14,6 +14,7 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionScan,
     Project,
     ProjectAssertion,
     AssertionSupersession,
@@ -219,6 +220,7 @@ def _delete_source_data(session, source: ConversationSource) -> None:
         ))
         session.execute(delete(ProjectAssertion).where(ProjectAssertion.id.in_(assertion_ids)))
     if message_ids:
+        session.execute(delete(ExtractionScan).where(ExtractionScan.message_id.in_(message_ids)))
         session.execute(delete(ConversationMessage).where(ConversationMessage.id.in_(message_ids)))
     if conversation_ids:
         session.execute(delete(Conversation).where(Conversation.id.in_(conversation_ids)))

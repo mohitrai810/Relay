@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from relay.models import Conversation, ConversationMessage, ConversationSource
+from relay.models import Conversation, ConversationMessage, ConversationSource, ExtractionScan
 
 
 ALLOWED_ROLES = frozenset({"system", "user", "assistant", "tool"})
@@ -71,6 +71,12 @@ def persist_normalized_conversation(
         session.add(conversation)
         session.flush()
     else:
+        previous_message_ids = select(ConversationMessage.id).where(
+            ConversationMessage.conversation_id == conversation.id
+        )
+        session.execute(
+            delete(ExtractionScan).where(ExtractionScan.message_id.in_(previous_message_ids))
+        )
         session.execute(
             delete(ConversationMessage).where(
                 ConversationMessage.conversation_id == conversation.id

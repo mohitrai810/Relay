@@ -20,7 +20,9 @@ controls; use a transcript-bearing public page or the local JSON importer.
 
 Project memory separates accepted user-confirmed items from reviewable
 proposals. Deterministic phrase extraction creates evidence-linked proposals
-and never accepts them automatically. The task-aware handoff compiler uses
+and never accepts them automatically. Extraction records which messages were
+processed under each ruleset version, so repeat runs scan only new messages and
+ruleset updates can reprocess old ones. The task-aware handoff compiler uses
 reviewed project memory, task relevance, and optional read-only Git evidence.
 Review acceptance is separate from implementation and validation status;
 positive implementation and test states require evidence references.
