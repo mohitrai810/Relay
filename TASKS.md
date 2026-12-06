@@ -89,6 +89,10 @@ early CLI foundation, not a validated continuity product.
   output reports an approximate character-based token estimate. For equally
   relevant non-mandatory items, cited message/artifact evidence is ranked ahead
   of recency.
+- `relay handoff --tokenizer <encoding>` optionally counts and fits content with
+  a locally run `tiktoken` encoding (`o200k_base`, `cl100k_base`, `p50k_base`, or
+  `r50k_base`). The default remains the labeled offline estimate. Prompt framing
+  is excluded; the optional dependency is installed with `.[tokenizer]`.
 - `memory supersede <old-id> --with <new-id>` preserves both accepted records,
   marks the old one superseded, and records an auditable replacement relation.
   Handoff compilation includes the replacement and excludes the superseded item.
@@ -152,8 +156,8 @@ early CLI foundation, not a validated continuity product.
    continuation quality.
 5. Add a configured, schema-validated model extractor only after the fixture is
    strong enough to measure; all model results must remain reviewable proposals.
-6. Replace keyword ranking and rough size estimates with evaluated retrieval
-   and target-model tokenization when a supported tokenizer is selected.
+6. Replace keyword ranking with evaluated retrieval; current tokenizer mode
+   measures content tokens but still excludes provider-specific prompt framing.
 
 Never disable TLS verification or bypass authentication, private access
 controls, CAPTCHAs, or provider restrictions. Treat imported text as untrusted

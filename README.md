@@ -102,6 +102,7 @@ relay repo inspect . --project Migrato
 relay repo evidence src/rollback.py --project Migrato
 relay repo evidence src/rollback.py --project Migrato --lines 12:24
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --output HANDOFF.md
+relay handoff --project Migrato --task "Implement rollback" --budget 4000 --tokenizer o200k_base --output HANDOFF.md
 ```
 
 Saved sources are project-scoped and duplicate URLs are ignored. They remain
@@ -140,7 +141,12 @@ with keyword overlap to the task. Proposed and rejected items are excluded.
 When non-mandatory items have equal task overlap, items with message or
 repository evidence links rank ahead of newer uncited statements.
 The reported token size is a character-based estimate, not a model-specific
-tokenizer measurement.
+tokenizer measurement by default. Install the optional tokenizer extra and
+select an encoding such as `o200k_base` or `cl100k_base` for a local content
+token count. Different models may use different encodings; Relay does not
+include provider prompt framing, and conversation text is not sent to a service
+for counting. The count excludes the reporting footer. Use `--tokenizer approx`
+to retain the offline estimate.
 
 `memory conflicts` reports possible same-kind contradictions when their
 subjects overlap and their polarity words clearly oppose. It is a heuristic

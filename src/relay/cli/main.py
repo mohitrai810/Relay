@@ -827,7 +827,13 @@ def delete_memory(
 def create_handoff(
     task: str = typer.Option(..., "--task", help="Task for the next AI session."),
     project: str = typer.Option(..., "--project", help="Project name or ID."),
-    budget: int = typer.Option(4000, "--budget", help="Approximate token budget."),
+    budget: int = typer.Option(
+        4000, "--budget", help="Content token budget; excludes provider prompt framing."
+    ),
+    tokenizer: str = typer.Option(
+        "approx", "--tokenizer",
+        help="Token count: approx (offline) or an encoding such as o200k_base/cl100k_base.",
+    ),
     output: Path | None = typer.Option(None, "--output", help="Write Markdown to this path."),
     force: bool = typer.Option(False, "--force", help="Replace an existing output file."),
 ):
@@ -843,7 +849,7 @@ def create_handoff(
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
         try:
-            result = compile_handoff(session, target, task, budget)
+            result = compile_handoff(session, target, task, budget, tokenizer)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
@@ -852,7 +858,10 @@ def create_handoff(
             output.write_text(result.markdown, encoding="utf-8", newline="\n")
         except OSError as exc:
             raise typer.BadParameter(f"Could not write handoff: {exc}") from exc
-        typer.echo(f"Handoff written to {output} ({result.estimated_tokens} estimated tokens).")
+        typer.echo(
+            f"Handoff written to {output} ({result.estimated_tokens} tokens; "
+            f"{result.tokenizer})."
+        )
     else:
         typer.echo(result.markdown, nl=False)
 
