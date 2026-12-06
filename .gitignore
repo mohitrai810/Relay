@@ -1,10 +1,27 @@
 .venv/
 __pycache__/
 *.py[cod]
+# Python build artifacts
+dist/
+build/
 *.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+
+# IDE settings
+.vscode/
+.idea/
+
+# Testing
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Operating system files
+.DS_Store
+Thumbs.db
 
 # Relay's local project data and imported source archive
 .relay/

@@ -6,21 +6,20 @@ handoffs for a fresh AI session.
 
 ## Current state
 
-The repository is at the early CLI foundation stage. It can create and list
-local projects, and it recognizes a limited set of HTTPS ChatGPT, Claude, and
-Gemini share-link shapes. Recognition checks only the URL's scheme, host, port,
-and path; it does not fetch the link or confirm that the conversation is
-publicly available. Provider URL patterns are preliminary and may change.
+The CLI supports local projects; bounded, verified HTTPS fetching; ChatGPT
+server-rendered HTML parsing; and offline import of a user-selected ChatGPT
+export JSON file. A live shared page was fetched during development but
+contained only metadata, so live transcript compatibility remains unverified.
+Claude and Gemini URL detection exists, but parsing those providers is not
+implemented.
 
-The first ChatGPT parser and `relay source parse` command are implemented for
-server-rendered HTML containing explicit `data-message-author-role` nodes.
-They have been exercised against a synthetic offline fixture; compatibility
-with a real current provider share page is not yet confirmed. Claude and
-Gemini parsers, automated extraction, and handoff generation are still future
-work. The `memory` commands support explicit user statements and
-evidence-backed proposals with a human review step. `memory extract` uses
-conservative sentence patterns on normalized messages and never auto-accepts
-results; it is not an LLM extractor.
+Project memory separates accepted user-confirmed items from reviewable
+proposals. Deterministic phrase extraction creates evidence-linked proposals
+and never accepts them automatically. The task-aware handoff compiler uses
+reviewed project memory, task relevance, and optional read-only Git evidence.
+Repository inspection records the commit, branch, changed paths, and path-name
+matches; it does not read repository files or claim tests passed. See
+`TASKS.md` for the current implementation status and next steps.
 
 ## Development setup
 
