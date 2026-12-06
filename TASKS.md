@@ -62,6 +62,10 @@ early CLI foundation, not a validated continuity product.
   correct a proposed or accepted item while retaining its prior version and
   provenance. The correction is explicitly accepted; implementation and
   validation states reset because changed text may invalidate prior evidence.
+- `relay memory delete <id> --project <name-or-id>` removes one selected memory
+  item after confirmation, without deleting its source conversation. It keeps
+  supersession history valid by requiring earlier items to be removed before
+  their current replacement.
 - Review status is separate from implementation and validation status.
   `memory state` requires evidence references for artifact/implementation and
   passed/failed validation states. Handoffs label the dimensions separately

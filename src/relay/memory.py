@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from itertools import combinations
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from relay.models import (
@@ -298,6 +298,36 @@ def correct_assertion(
     session.flush()
     supersede_assertion(session, project, old.id, replacement.id)
     return old, replacement
+
+
+def delete_assertion(session: Session, project: Project, assertion_id: str) -> ProjectAssertion:
+    """Delete one project assertion and its outgoing supersession relation."""
+    item = session.scalar(
+        select(ProjectAssertion).where(
+            ProjectAssertion.id == assertion_id,
+            ProjectAssertion.project_id == project.id,
+        )
+    )
+    if item is None:
+        raise ValueError("Memory item was not found in this project.")
+    incoming = session.scalar(
+        select(AssertionSupersession.old_assertion_id).where(
+            AssertionSupersession.replacement_assertion_id == item.id
+        )
+    )
+    if incoming is not None:
+        raise ValueError(
+            "This item replaces an earlier memory item; delete that earlier item first "
+            "or correct this item to preserve the history chain."
+        )
+    session.execute(
+        delete(AssertionSupersession).where(
+            AssertionSupersession.old_assertion_id == item.id
+        )
+    )
+    session.delete(item)
+    session.flush()
+    return item
 
 
 def find_conflict_candidates(

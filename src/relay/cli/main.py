@@ -36,6 +36,7 @@ from relay.memory import (
     update_assertion_state,
     supersede_assertion,
     correct_assertion,
+    delete_assertion,
 )
 from relay.normalization import persist_normalized_conversation
 from relay.provider_parsers.chatgpt import ChatGPTParseError, parse_chatgpt_share_page
@@ -752,6 +753,41 @@ def correct_memory(
             f"Memory item corrected: {old.id} superseded by {replacement.id}; "
             "correction accepted and history retained."
         )
+
+
+@memory_app.command("delete")
+def delete_memory(
+    assertion_id: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm deletion without a prompt."),
+):
+    """Delete one memory item while leaving its source conversation intact."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        item = session.scalar(
+            select(ProjectAssertion).where(
+                ProjectAssertion.id == assertion_id,
+                ProjectAssertion.project_id == target.id,
+            )
+        )
+        if item is None:
+            raise typer.BadParameter(f"Memory item '{assertion_id}' was not found in this project.")
+        if not yes:
+            typer.confirm(
+                f"Delete {item.kind} memory item {item.id}? The source conversation will remain.",
+                abort=True,
+            )
+        try:
+            deleted = delete_assertion(session, target, assertion_id)
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(f"Memory item deleted: {deleted.id}")
 
 
 @app.command("handoff")

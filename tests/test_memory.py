@@ -7,6 +7,7 @@ from relay.cli.main import app
 from relay.database import Base
 from relay.memory import (
     create_assertion,
+    delete_assertion,
     extract_proposals,
     find_conflict_candidates,
     review_assertion,
@@ -218,6 +219,24 @@ def test_supersession_refuses_unreviewed_replacement(memory_db):
     )
     with pytest.raises(ValueError, match="must be accepted first"):
         supersede_assertion(session, project, old.id, proposal.id)
+
+
+def test_memory_deletion_cleans_old_link_and_prevents_history_break(memory_db):
+    session, project, _message = memory_db
+    old = create_assertion(
+        session, project, kind="decision", content="Old release decision.", origin="user"
+    )
+    current = create_assertion(
+        session, project, kind="decision", content="Current release decision.", origin="user"
+    )
+    supersede_assertion(session, project, old.id, current.id)
+
+    with pytest.raises(ValueError, match="delete that earlier item first"):
+        delete_assertion(session, project, current.id)
+    removed = delete_assertion(session, project, old.id)
+    assert removed.id == old.id
+    assert session.get(AssertionSupersession, old.id) is None
+    assert session.get(ProjectAssertion, current.id).status == "accepted"
 
 
 def test_conflict_scan_flags_opposite_polarity_without_changing_items(memory_db):
@@ -474,6 +493,34 @@ def test_memory_correct_keeps_prior_proposal_and_accepts_correction(tmp_path, mo
     assert handoff.exit_code == 0, handoff.output
     assert "Keep TLS certificate verification enabled" in handoff.output
     assert "Disable TLS verification" not in handoff.output
+
+
+def test_memory_delete_requires_confirmation_and_removes_selected_item(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Memory delete"]).exit_code == 0
+    added = runner.invoke(
+        app,
+        ["memory", "add", "--project", "Memory delete", "--kind", "fact", "--text", "Keep this local fact."],
+    )
+    assert added.exit_code == 0, added.output
+    item_id = added.output.split("Memory item saved: ", 1)[1].splitlines()[0]
+
+    declined = runner.invoke(
+        app, ["memory", "delete", item_id, "--project", "Memory delete"], input="n\n"
+    )
+    assert declined.exit_code != 0
+    assert "Keep this local fact." in runner.invoke(
+        app, ["memory", "list", "--project", "Memory delete"]
+    ).output
+
+    removed = runner.invoke(
+        app, ["memory", "delete", item_id, "--project", "Memory delete", "--yes"]
+    )
+    assert removed.exit_code == 0, removed.output
+    assert "No memory items" in runner.invoke(
+        app, ["memory", "list", "--project", "Memory delete"]
+    ).output
 
 
 def test_conflicts_cli_reports_possible_conflict_without_resolving_it(tmp_path, monkeypatch):
