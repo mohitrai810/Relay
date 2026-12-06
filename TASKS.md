@@ -78,6 +78,10 @@ early CLI foundation, not a validated continuity product.
   using `User:`/`Assistant:` lines, or Claude's visible `You said:`/
   `Claude responded:` labels, associated with a recognized ChatGPT, Claude, or
   Gemini share URL. It remains a local text import and does not fetch the link.
+- `relay conversation prepare-transcript` converts copied share-page text
+  from stdin or a local file into a new role-labeled transcript file. It skips
+  browser chrome and known controls, rejects missing role markers and collapsed
+  messages, and refuses to overwrite existing files.
 - The `memory` commands store user-confirmed statements as accepted and
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the

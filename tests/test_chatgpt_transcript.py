@@ -9,6 +9,8 @@ from relay.chatgpt_transcript import (
     ChatGPTTranscriptError,
     parse_chatgpt_transcript,
     parse_labeled_transcript,
+    render_copied_page_transcript,
+    write_prepared_transcript,
 )
 from relay.cli.main import app
 from relay.database import Base
@@ -74,6 +76,69 @@ def test_provider_neutral_parser_accepts_claude_visible_labels_and_inline_text()
     assert [message.role for message in result.messages] == ["user", "assistant"]
     assert result.messages[0].content == "Can you summarize this?\nMore user context."
     assert result.messages[1].content == "Here is a summary.\nSecond line."
+
+
+def test_page_copy_preparation_skips_chrome_and_removes_duplicate_inline_text():
+    copied_page = (
+        b"Claude\nChats and tasks\nOld conversation\n"
+        b"You said: What should we do?\nWhat should we do?\nMar 14\nCopy\n"
+        b"Claude responded: Make a checklist.\nMake a checklist.\nCopy\nRead aloud\n"
+    )
+    rendered, count = render_copied_page_transcript(
+        copied_page, "https://claude.ai/share/example"
+    )
+    assert count == 2
+    assert rendered == (
+        "You said:\nWhat should we do?\n\n"
+        "Claude responded:\nMake a checklist.\n"
+    )
+
+
+@pytest.mark.parametrize("copied_page,match", [
+    (b"Usage: relay conversation import-transcript\nInvalid value: no labels", "No conversation role labels"),
+    (b"You said: prompt\nMessage collapsed Show more\n", "collapsed messages"),
+])
+def test_page_copy_preparation_rejects_terminal_text_and_collapsed_messages(copied_page, match):
+    with pytest.raises(ChatGPTTranscriptError, match=match):
+        render_copied_page_transcript(
+            copied_page, "https://claude.ai/share/example"
+        )
+
+
+def test_prepare_transcript_cli_creates_file_then_standard_import_accepts_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Prepared transcript"]).exit_code == 0
+    output = tmp_path / "claude-transcript.labeled.txt"
+    copied_page = (
+        "Claude\nYou said: Keep this as the constraint.\nCopy\n"
+        "Claude responded: Understood.\nCopy\n"
+    )
+    prepared = runner.invoke(
+        app,
+        [
+            "conversation", "prepare-transcript",
+            "-",
+            "--source-url", "https://claude.ai/share/prepared",
+            "--output", str(output),
+        ],
+        input=copied_page,
+    )
+    assert prepared.exit_code == 0, prepared.output
+    assert "Labeled transcript created" in prepared.output
+    assert output.read_text(encoding="utf-8").startswith("You said:\n")
+    imported = runner.invoke(
+        app,
+        [
+            "conversation", "import-transcript", str(output),
+            "--source-url", "https://claude.ai/share/prepared",
+            "--project", "Prepared transcript",
+        ],
+    )
+    assert imported.exit_code == 0, imported.output
+    assert "2 messages written" in imported.output
 
 
 @pytest.mark.parametrize("url,provider,transcript", [

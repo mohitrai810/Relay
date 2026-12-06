@@ -166,6 +166,20 @@ remain unknown. This does not fetch the share page or imply native page-copy
 formats are automatically understood; normalize the copied text to the two
 role labels before importing.
 
+To create the labeled file from copied browser page text without adding the
+role labels by hand, copy the rendered conversation in Chrome and pipe it to:
+
+    Get-Clipboard -Raw | relay conversation prepare-transcript - `
+      --source-url "https://claude.ai/share/example" `
+      --output .\claude-transcript.labeled.txt
+    relay conversation import-transcript .\claude-transcript.labeled.txt `
+      --source-url "https://claude.ai/share/example" --project Migrato
+
+The preparation step skips page navigation before the first message and known
+Copy/Read aloud/date controls. It refuses terminal output with no role labels,
+and asks you to expand collapsed messages before copying. It creates a new file
+and never overwrites one.
+
 `source import` runs the fetch and parse steps in order for the project's
 saved links. If any fetch fails, it stops before parsing so older snapshots
 cannot be mistaken for newly imported content. Review the source statuses and

@@ -21,6 +21,15 @@ _GENERIC_ROLE_LINE = re.compile(
     r"^(User|Assistant|You said|Claude responded):(?:[ \t]*(.*))?$",
     re.IGNORECASE,
 )
+_COPIED_PAGE_ROLE_LINE = re.compile(
+    r"^\s*(User|Assistant|You said|ChatGPT said|Claude responded):(?:[ \t]*(.*))?\s*$",
+    re.IGNORECASE,
+)
+_COPIED_PAGE_CONTROLS = frozenset({"copy", "read aloud", "show more"})
+_COPIED_PAGE_DATE = re.compile(
+    r"^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}$",
+    re.IGNORECASE,
+)
 
 
 class ChatGPTTranscriptError(ValueError):
@@ -33,6 +42,94 @@ class TranscriptImportStats:
     updated: int
     unchanged: int
     messages: int
+
+
+def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, int]:
+    """Extract role-labeled messages from copied provider page text for review as a file."""
+    if len(data) > MAX_TRANSCRIPT_BYTES:
+        raise ChatGPTTranscriptError("Transcript exceeds the 10 MiB import limit.")
+    match = detect_source_url(source_url.strip())
+    if match is None:
+        raise ChatGPTTranscriptError(
+            "Source URL must be a recognized HTTPS ChatGPT, Claude, or Gemini share link."
+        )
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ChatGPTTranscriptError("Copied page text must be UTF-8.") from exc
+    if re.search(r"\bMessage collapsed\b", text, re.IGNORECASE):
+        raise ChatGPTTranscriptError(
+            "The share page has collapsed messages. Expand them in the browser, copy again, and retry."
+        )
+
+    role: str | None = None
+    inline_text: str | None = None
+    chunks: list[str] = []
+    messages: list[NormalizedMessage] = []
+
+    def finish() -> None:
+        nonlocal chunks
+        content_lines = list(chunks)
+        if (
+            inline_text
+            and len(content_lines) > 1
+            and content_lines[0].strip() == inline_text.strip()
+        ):
+            content_lines.pop(0)
+        content = "\n".join(content_lines).strip()
+        if role is not None and content:
+            messages.append(NormalizedMessage(
+                role=role,
+                content=content,
+                sequence=len(messages),
+                metadata={"source_format": "provider_copied_page"},
+            ))
+        chunks = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        marker = _COPIED_PAGE_ROLE_LINE.fullmatch(raw_line)
+        if marker:
+            finish()
+            name = marker.group(1).lower()
+            role = "user" if name in {"user", "you said"} else "assistant"
+            inline_text = (marker.group(2) or "").strip() or None
+            if inline_text:
+                chunks.append(inline_text)
+            continue
+        if line.casefold() in _COPIED_PAGE_CONTROLS or _COPIED_PAGE_DATE.fullmatch(line):
+            continue
+        if role is None:
+            # Browser navigation and page chrome may precede the first message.
+            continue
+        chunks.append(raw_line)
+    finish()
+
+    if not messages:
+        raise ChatGPTTranscriptError(
+            "No conversation role labels found. Copy the rendered share conversation, not terminal output."
+        )
+
+    user_label, assistant_label = {
+        "claude": ("You said:", "Claude responded:"),
+        "chatgpt": ("You said:", "ChatGPT said:"),
+    }.get(match.platform, ("User:", "Assistant:"))
+    rendered = "\n\n".join(
+        f"{user_label if item.role == 'user' else assistant_label}\n{item.content}"
+        for item in messages
+    ) + "\n"
+    if len(rendered.encode("utf-8")) > MAX_TRANSCRIPT_BYTES:
+        raise ChatGPTTranscriptError("Labeled transcript exceeds the 10 MiB import limit.")
+    return rendered, len(messages)
+
+
+def write_prepared_transcript(data: bytes, source_url: str, output: Path) -> int:
+    """Normalize copied provider page text into a new role-labeled local file."""
+    rendered, messages = render_copied_page_transcript(data, source_url)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(rendered)
+    return messages
 
 
 def parse_chatgpt_transcript(data: bytes) -> NormalizedConversation:
