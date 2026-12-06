@@ -70,6 +70,7 @@ of Git.
 ```powershell
 relay project create Migrato
 relay project list
+relay project status Migrato
 relay source detect "https://chatgpt.com/share/example"
 relay source add "https://chatgpt.com/share/example" --project Migrato
 relay source list --project Migrato
