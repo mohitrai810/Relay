@@ -123,6 +123,9 @@ local Relay database. Parsing is a separate step, currently supported only for
 ChatGPT pages matching the marker format described above. Use fetch only with
 links you are authorized to access. Unsupported redirects and non-HTML
 responses are refused.
+`source import` fetches only links with a registered parser; recognized Claude
+or Gemini links are reported and skipped without a network request until their
+transcript formats are supported.
 
 When a public share page renders only in a browser, copy its visible transcript
 and pipe it directly to Relay with the original share URL:

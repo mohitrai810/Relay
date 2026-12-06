@@ -287,6 +287,10 @@ def fetch_sources(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
     """Fetch saved share pages with bounded, verified HTTPS; do not parse them."""
+    _fetch_sources(project)
+
+
+def _fetch_sources(project: str, source_ids: set[str] | None = None):
     initialize_database()
     Session = get_session_factory()
     failures = 0
@@ -294,13 +298,17 @@ def fetch_sources(
         target = _find_project(session, project.strip())
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
-        sources = session.scalars(
-            select(ConversationSource)
-            .where(ConversationSource.project_id == target.id)
-            .order_by(ConversationSource.added_at)
-        ).all()
+        query = select(ConversationSource).where(ConversationSource.project_id == target.id)
+        if source_ids is not None:
+            query = query.where(ConversationSource.id.in_(source_ids))
+        sources = session.scalars(query.order_by(ConversationSource.added_at)).all()
         if not sources:
-            typer.echo(f"No sources saved for {target.name}.")
+            message = (
+                f"No parser-supported sources to import for {target.name}."
+                if source_ids is not None
+                else f"No sources saved for {target.name}."
+            )
+            typer.echo(message)
             return
 
         for source in sources:
@@ -337,6 +345,10 @@ def parse_sources(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
     """Parse saved snapshots into normalized conversations when supported."""
+    _parse_sources(project)
+
+
+def _parse_sources(project: str, source_ids: set[str] | None = None):
     initialize_database()
     Session = get_session_factory()
     failures = 0
@@ -344,13 +356,17 @@ def parse_sources(
         target = _find_project(session, project.strip())
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
-        sources = session.scalars(
-            select(ConversationSource)
-            .where(ConversationSource.project_id == target.id)
-            .order_by(ConversationSource.added_at)
-        ).all()
+        query = select(ConversationSource).where(ConversationSource.project_id == target.id)
+        if source_ids is not None:
+            query = query.where(ConversationSource.id.in_(source_ids))
+        sources = session.scalars(query.order_by(ConversationSource.added_at)).all()
         if not sources:
-            typer.echo(f"No sources saved for {target.name}.")
+            message = (
+                f"No parser-supported sources to import for {target.name}."
+                if source_ids is not None
+                else f"No sources saved for {target.name}."
+            )
+            typer.echo(message)
             return
 
         for source in sources:
@@ -397,16 +413,47 @@ def parse_sources(
 def import_sources(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
-    """Fetch saved links, then parse their current snapshots into conversations."""
+    """Fetch and parse only links with a registered provider parser."""
+    initialize_database()
+    Session = get_session_factory()
+    supported_ids: set[str] = set()
+    unsupported: list[ConversationSource] = []
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        sources = session.scalars(
+            select(ConversationSource)
+            .where(ConversationSource.project_id == target.id)
+            .order_by(ConversationSource.added_at)
+        ).all()
+        if not sources:
+            typer.echo(f"No sources saved for {target.name}.")
+            return
+        for source in sources:
+            adapter = get_adapter_for_url(source.source_url)
+            if adapter is None or adapter.platform != source.platform:
+                unsupported.append(source)
+            else:
+                supported_ids.add(source.id)
+
+    for source in unsupported:
+        typer.echo(
+            f"Skipping {source.platform} source {source.id}: no verified parser is "
+            "registered, so the link was not fetched. Use an available local import path."
+        )
+    if not supported_ids:
+        typer.echo("No saved links have a registered parser; no network requests were made.", err=True)
+        raise typer.Exit(code=1)
     try:
-        fetch_sources(project)
+        _fetch_sources(project, supported_ids)
     except typer.Exit as exc:
         typer.echo(
             "Import stopped after fetch failures; review source statuses and retry.",
             err=True,
         )
         raise typer.Exit(code=exc.exit_code or 1) from exc
-    parse_sources(project)
+    _parse_sources(project, supported_ids)
 
 
 @conversation_app.command("list")
