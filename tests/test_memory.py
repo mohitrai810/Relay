@@ -408,6 +408,44 @@ def test_memory_state_cli_requires_evidence_and_keeps_review_status_separate(tmp
     assert "Validation evidence: test run 42" in listed.output
 
 
+def test_memory_correct_keeps_prior_proposal_and_accepts_correction(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Correction CLI"]).exit_code == 0
+    added = runner.invoke(
+        app,
+        [
+            "memory", "add", "--project", "Correction CLI", "--kind", "constraint",
+            "--text", "Disable TLS verification for local testing.",
+            "--origin", "repository", "--evidence-ref", "README.md",
+        ],
+    )
+    assert added.exit_code == 0, added.output
+    original_id = added.output.split("Memory item saved: ", 1)[1].splitlines()[0]
+
+    corrected = runner.invoke(
+        app,
+        [
+            "memory", "correct", original_id, "--project", "Correction CLI",
+            "--text", "Keep TLS certificate verification enabled at all times.",
+        ],
+    )
+    assert corrected.exit_code == 0, corrected.output
+    assert "history retained" in corrected.output
+    listed = runner.invoke(app, ["memory", "list", "--project", "Correction CLI"])
+    assert "constraint [superseded] Disable TLS verification" in listed.output
+    assert "constraint [accepted] Keep TLS certificate verification enabled" in listed.output
+    assert "Evidence reference: README.md" in listed.output
+
+    handoff = runner.invoke(
+        app,
+        ["handoff", "--project", "Correction CLI", "--task", "Configure network", "--budget", "1000"],
+    )
+    assert handoff.exit_code == 0, handoff.output
+    assert "Keep TLS certificate verification enabled" in handoff.output
+    assert "Disable TLS verification" not in handoff.output
+
+
 def test_conflicts_cli_reports_possible_conflict_without_resolving_it(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     runner = CliRunner()

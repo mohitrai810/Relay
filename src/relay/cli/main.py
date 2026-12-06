@@ -33,6 +33,7 @@ from relay.memory import (
     review_assertion,
     update_assertion_state,
     supersede_assertion,
+    correct_assertion,
 )
 from relay.normalization import persist_normalized_conversation
 from relay.provider_parsers.chatgpt import ChatGPTParseError, parse_chatgpt_share_page
@@ -683,6 +684,31 @@ def supersede_memory(
             raise typer.BadParameter(str(exc)) from exc
         typer.echo(
             f"Memory item {old.id} superseded by {replacement.id}; history retained."
+        )
+
+
+@memory_app.command("correct")
+def correct_memory(
+    assertion_id: str,
+    text: str = typer.Option(..., "--text", help="Corrected memory statement."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Replace accepted or proposed text with a reviewed, provenance-linked correction."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            old, replacement = correct_assertion(session, target, assertion_id, text)
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(
+            f"Memory item corrected: {old.id} superseded by {replacement.id}; "
+            "correction accepted and history retained."
         )
 
 
