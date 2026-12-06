@@ -16,7 +16,7 @@ from relay.fetcher import (
     _resolve_public_addresses,
     fetch_shared_page,
 )
-from relay.models import Conversation, ConversationSource, SourceSnapshot
+from relay.models import Conversation, ConversationMessage, ConversationSource, Project, SourceSnapshot
 from relay.sources import detect_source_url
 
 
@@ -286,3 +286,48 @@ def test_source_import_fetches_and_parses_in_one_command(tmp_path, monkeypatch):
     assert "Migrato rollback discussion" in runner.invoke(
         app, ["conversation", "list", "--project", "One-step import"]
     ).output
+
+
+def test_conversation_search_is_project_scoped_and_requires_all_terms(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Search one"]).exit_code == 0
+    assert runner.invoke(app, ["project", "create", "Search two"]).exit_code == 0
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        projects = {project.name: project for project in session.scalars(select(Project)).all()}
+        for project, url, content in (
+            (projects["Search one"], "https://chatgpt.com/share/search-one", "Verify backup integrity before rollback."),
+            (projects["Search two"], "https://chatgpt.com/share/search-two", "Verify backup integrity before restore."),
+        ):
+            source = ConversationSource(
+                project_id=project.id, platform="chatgpt", source_url=url
+            )
+            session.add(source)
+            session.flush()
+            conversation = Conversation(source_id=source.id, title="Rollback plan", content_hash="a" * 64)
+            session.add(conversation)
+            session.flush()
+            session.add(ConversationMessage(
+                conversation_id=conversation.id, role="assistant",
+                content=content, sequence=0,
+            ))
+        session.commit()
+
+    found = runner.invoke(
+        app, ["conversation", "search", "backup rollback", "--project", "Search one"]
+    )
+    assert found.exit_code == 0, found.output
+    assert "Verify backup integrity" in found.output
+    assert "message=" in found.output
+    absent = runner.invoke(
+        app, ["conversation", "search", "backup missing", "--project", "Search one"]
+    )
+    assert absent.exit_code == 0, absent.output
+    assert "No messages" in absent.output
+    scoped = runner.invoke(
+        app, ["conversation", "search", "backup rollback", "--project", "Search two"]
+    )
+    assert scoped.exit_code == 0, scoped.output
+    assert "No messages" in scoped.output

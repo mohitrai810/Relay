@@ -1,9 +1,10 @@
 
 import hashlib
 from pathlib import Path
+import re
 
 import typer
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from relay.database import get_session_factory, initialize_database
@@ -409,6 +410,45 @@ def list_conversations(
             )
             title = conversation.title or "Untitled conversation"
             typer.echo(f"{title}  [{conversation.id}]  {count} messages")
+
+
+@conversation_app.command("search")
+def search_conversations(
+    query: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="Maximum matches to show."),
+):
+    """Find project messages containing every search term and show their evidence IDs."""
+    terms = list(dict.fromkeys(re.findall(r"[\w]+", query, flags=re.UNICODE)))
+    if not terms:
+        raise typer.BadParameter("Search query must contain at least one word.")
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        predicates = [ConversationMessage.content.contains(term, autoescape=True) for term in terms]
+        matches = session.execute(
+            select(ConversationMessage, Conversation)
+            .join(Conversation, ConversationMessage.conversation_id == Conversation.id)
+            .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+            .where(ConversationSource.project_id == target.id, and_(*predicates))
+            .order_by(Conversation.imported_at.desc(), ConversationMessage.sequence)
+            .limit(limit)
+        ).all()
+        if not matches:
+            typer.echo(f"No messages in {target.name} contain all search terms.")
+            return
+        for message, conversation in matches:
+            title = conversation.title or "Untitled conversation"
+            snippet = " ".join(message.content.split())
+            if len(snippet) > 240:
+                snippet = snippet[:237].rstrip() + "..."
+            typer.echo(
+                f"{title}  [{conversation.id}]  {message.role}  "
+                f"message={message.id}\n  {snippet}"
+            )
 
 
 @conversation_app.command("import-chatgpt-json")
