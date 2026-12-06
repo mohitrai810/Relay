@@ -37,6 +37,30 @@ Repository inspection records the commit, branch, changed paths, and path-name
 matches; it does not read repository files or claim tests passed. See
 `TASKS.md` for the current implementation status and next steps.
 
+Relay does not call an LLM by default. `relay memory extract` uses local phrase
+rules. The opt-in `relay memory extract-llm` command can send new conversation
+messages to an explicitly selected OpenAI or Hugging Face model, but only when
+you pass `--confirm-external`. It requires `OPENAI_API_KEY` or `HF_TOKEN` in the
+local process environment. OpenAI API usage is billed to the user's OpenAI API
+account; a ChatGPT subscription does not supply API credits. Hugging Face mode
+checks for a currently live provider marked free with structured-output support
+and pins that provider; it refuses paid fallback. Hugging Face currently lists
+no included monthly inference credits for free accounts, so a zero-priced model
+provider must be available for a test call to proceed. Availability can change
+and the command may fail if no such provider is available. Hugging Face routes
+requests through its service to the provider serving the selected model.
+With a local `HF_TOKEN`, `relay memory models --provider huggingface` lists
+models whose current provider metadata meets Relay's free/structured-output
+checks.
+
+Model results are schema-validated, must quote exact message text, and must cite
+a message from the submitted batch. Relay saves them only as proposed memories;
+human review is still required. To score a labeled fixture, use
+`python -m tools.evaluate_llm_extraction <fixture.json> --provider huggingface
+--model <owner/model> --confirm-external`. The checked-in fixture is synthetic;
+it is suitable for plumbing tests, not product-accuracy claims. Never put API
+tokens or real conversation fixtures in Git.
+
 ## Development setup
 
 Python 3.11 or newer is required.
