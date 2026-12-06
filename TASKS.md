@@ -79,7 +79,9 @@ early CLI foundation, not a validated continuity product.
   reprocessing.
 - `relay handoff` renders accepted constraints and decisions plus task-relevant
   accepted memory, with source citations. Proposed items are excluded, and the
-  output reports an approximate character-based token estimate.
+  output reports an approximate character-based token estimate. For equally
+  relevant non-mandatory items, cited message/artifact evidence is ranked ahead
+  of recency.
 - `memory supersede <old-id> --with <new-id>` preserves both accepted records,
   marks the old one superseded, and records an auditable replacement relation.
   Handoff compilation includes the replacement and excludes the superseded item.

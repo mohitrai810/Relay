@@ -7,7 +7,12 @@ from typer.testing import CliRunner
 from relay.cli.main import app
 from relay.compiler import compile_handoff
 from relay.database import Base
-from relay.memory import create_assertion, supersede_assertion, update_assertion_state
+from relay.memory import (
+    create_assertion,
+    review_assertion,
+    supersede_assertion,
+    update_assertion_state,
+)
 from relay.models import Project, RepositoryFileEvidence, RepositorySnapshot
 
 
@@ -70,6 +75,31 @@ def test_handoff_includes_mandatory_constraints_and_relevant_memory(compiler_db)
     assert "character-based estimate, not a model tokenizer" in result.markdown
     assert pending.status == "proposed"
     assert irrelevant.status == "accepted"
+
+
+def test_handoff_uses_evidence_as_tie_break_before_recency(compiler_db):
+    session, project = compiler_db
+    cited = create_assertion(
+        session,
+        project,
+        kind="fact",
+        content="Rollback uses the stable release.",
+        origin="repository",
+        evidence_ref="docs/release.md",
+    )
+    cited.created_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    review_assertion(session, project, cited.id, "accepted")
+    recent = create_assertion(
+        session,
+        project,
+        kind="fact",
+        content="The stable release uses rollback.",
+        origin="user",
+    )
+
+    result = compile_handoff(session, project, "Rollback stable release", budget=1000)
+
+    assert result.included_assertion_ids == (cited.id, recent.id)
 
 
 def test_handoff_keeps_mandatory_items_when_the_budget_is_too_small(compiler_db):

@@ -123,6 +123,8 @@ you provide, stores normalized messages locally, follows the export's
 
 Handoffs include accepted constraints and decisions first, then accepted items
 with keyword overlap to the task. Proposed and rejected items are excluded.
+When non-mandatory items have equal task overlap, items with message or
+repository evidence links rank ahead of newer uncited statements.
 The reported token size is a character-based estimate, not a model-specific
 tokenizer measurement.
 
