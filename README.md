@@ -65,6 +65,7 @@ relay conversation show <conversation-id> --project Migrato
 relay memory add --project Migrato --kind constraint --text "Keep rollback available"
 relay memory extract --project Migrato
 relay memory list --project Migrato
+relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
 relay memory state <memory-id> --project Migrato --validation-state passed --validation-ref "pytest run 42"
 relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
@@ -105,6 +106,12 @@ tokenizer measurement.
 `memory conflicts` reports possible same-kind contradictions when their
 subjects overlap and their polarity words clearly oppose. It is a heuristic
 review aid and never changes memory state.
+
+`memory correct <id> --project <name-or-id> --text "..."` records a corrected
+statement as user-reviewed and accepted, keeps the original evidence link, and
+marks the earlier proposal or accepted item as superseded. Implementation and
+validation states reset on the correction because they may not apply to the
+changed statement.
 
 `repo inspect <path> --project <name-or-id>` records read-only Git evidence:
 the current commit, branch, changed paths, and non-ignored file paths. It

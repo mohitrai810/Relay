@@ -52,6 +52,10 @@ early CLI foundation, not a validated continuity product.
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the
   selected project.
+- `relay memory correct <id> --project <name-or-id> --text "..."` lets a user
+  correct a proposed or accepted item while retaining its prior version and
+  provenance. The correction is explicitly accepted; implementation and
+  validation states reset because changed text may invalidate prior evidence.
 - Review status is separate from implementation and validation status.
   `memory state` requires evidence references for artifact/implementation and
   passed/failed validation states. Handoffs label the dimensions separately

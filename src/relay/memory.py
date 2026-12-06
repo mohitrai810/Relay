@@ -237,8 +237,10 @@ def supersede_assertion(
         raise ValueError("Both memory items must exist in the selected project.")
     if session.get(AssertionSupersession, old.id) is not None:
         raise ValueError("The old memory item has already been superseded.")
-    if old.status != "accepted" or replacement.status != "accepted":
-        raise ValueError("Both the old and replacement items must be accepted first.")
+    if old.status not in {"accepted", "proposed"} or replacement.status != "accepted":
+        raise ValueError(
+            "The replacement must be accepted first; the old item must be accepted or proposed."
+        )
 
     session.add(
         AssertionSupersession(
@@ -249,6 +251,50 @@ def supersede_assertion(
     old.status = "superseded"
     old.reviewed_at = datetime.now(timezone.utc)
     session.flush()
+    return old, replacement
+
+
+def correct_assertion(
+    session: Session,
+    project: Project,
+    assertion_id: str,
+    corrected_content: str,
+) -> tuple[ProjectAssertion, ProjectAssertion]:
+    """Create a user-confirmed correction while retaining the prior assertion."""
+    cleaned = corrected_content.strip()
+    if not cleaned:
+        raise ValueError("Corrected memory text cannot be empty.")
+    if len(cleaned) > 4000:
+        raise ValueError("Corrected memory text must be 4000 characters or less.")
+    old = session.scalar(
+        select(ProjectAssertion).where(
+            ProjectAssertion.id == assertion_id,
+            ProjectAssertion.project_id == project.id,
+        )
+    )
+    if old is None:
+        raise ValueError("Memory item was not found in this project.")
+    if old.status not in {"accepted", "proposed"}:
+        raise ValueError("Only accepted or proposed memory items can be corrected.")
+    if old.content == cleaned:
+        raise ValueError("Corrected text must differ from the existing memory item.")
+
+    replacement = ProjectAssertion(
+        project_id=old.project_id,
+        kind=old.kind,
+        content=cleaned,
+        status="accepted",
+        origin=old.origin,
+        evidence_message_id=old.evidence_message_id,
+        evidence_ref=old.evidence_ref,
+        implementation_state="unknown",
+        validation_state="not_run",
+        user_confirmed=True,
+        reviewed_at=datetime.now(timezone.utc),
+    )
+    session.add(replacement)
+    session.flush()
+    supersede_assertion(session, project, old.id, replacement.id)
     return old, replacement
 
 
