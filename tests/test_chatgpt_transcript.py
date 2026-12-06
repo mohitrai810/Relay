@@ -66,12 +66,28 @@ def test_provider_neutral_parser_preserves_multiline_role_labeled_messages():
     assert result.messages[0].metadata["source_format"] == "provider_labeled_copied_transcript"
 
 
-@pytest.mark.parametrize("url,provider", [
-    ("https://claude.ai/share/example", "claude"),
-    ("https://gemini.google.com/share/example", "gemini"),
+def test_provider_neutral_parser_accepts_claude_visible_labels_and_inline_text():
+    result = parse_labeled_transcript(
+        b"You said: Can you summarize this?\nMore user context.\n\n"
+        b"Claude responded: Here is a summary.\nSecond line.\n"
+    )
+    assert [message.role for message in result.messages] == ["user", "assistant"]
+    assert result.messages[0].content == "Can you summarize this?\nMore user context."
+    assert result.messages[1].content == "Here is a summary.\nSecond line."
+
+
+@pytest.mark.parametrize("url,provider,transcript", [
+    (
+        "https://claude.ai/share/example", "claude",
+        "You said: Please retain this decision.\n\nClaude responded: Understood.\n",
+    ),
+    (
+        "https://gemini.google.com/share/example", "gemini",
+        "User:\nPlease retain this decision.\n\nAssistant:\nUnderstood.\n",
+    ),
 ])
 def test_provider_neutral_cli_imports_claude_and_gemini_transcripts(
-    tmp_path, monkeypatch, url, provider
+    tmp_path, monkeypatch, url, provider, transcript
 ):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
     runner = CliRunner()
@@ -82,7 +98,7 @@ def test_provider_neutral_cli_imports_claude_and_gemini_transcripts(
             "conversation", "import-transcript", "-",
             "--source-url", url, "--project", "Generic transcript",
         ],
-        input="User:\nPlease retain this decision.\n\nAssistant:\nUnderstood.\n",
+        input=transcript,
     )
     assert result.exit_code == 0, result.output
     assert "1 new, 0 updated, 0 unchanged conversations; 2 messages written" in result.output
@@ -92,7 +108,7 @@ def test_provider_neutral_cli_imports_claude_and_gemini_transcripts(
         app, ["conversation", "show", conversation_id, "--project", "Generic transcript"]
     )
     assert f"Provider: {provider}" in details.output
-    assert "Parser version: provider-copied-transcript-v1" in details.output
+    assert "Parser version: provider-copied-transcript-v2" in details.output
 
 
 def test_cli_import_is_idempotent_and_reuses_saved_share_source(tmp_path, monkeypatch):

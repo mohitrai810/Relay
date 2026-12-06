@@ -142,7 +142,9 @@ locally, and does not execute page code. This text format has no provider
 message IDs or timestamps, so Relay leaves those fields unknown.
 
 For Claude or Gemini links, or when you want a provider-neutral transcript,
-use standalone `User:` and `Assistant:` role lines:
+use standalone `User:` and `Assistant:` role lines. Claude's visible
+`You said:` and `Claude responded:` labels are also accepted, including when
+the message text follows the label on the same line:
 
 ```powershell
 Get-Clipboard -Raw | relay conversation import-transcript - `
@@ -150,8 +152,8 @@ Get-Clipboard -Raw | relay conversation import-transcript - `
 ```
 
 This command accepts any recognized ChatGPT, Claude, or Gemini share URL and
-associates the copied text with that provider. Put each role label on its own
-line; the text following it becomes that message until the next role label.
+associates the copied text with that provider. The text following each role
+label becomes that message until the next role label.
 The import is local and bounded to 10 MiB. Provider message IDs and timestamps
 remain unknown. This does not fetch the share page or imply native page-copy
 formats are automatically understood; normalize the copied text to the two

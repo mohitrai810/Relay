@@ -17,7 +17,10 @@ from relay.sources import detect_source_url
 MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024
 PARSER_VERSION = "chatgpt-copied-transcript-v1"
 _ROLE_LINE = re.compile(r"^(You said:|ChatGPT said:)\s*$")
-_GENERIC_ROLE_LINE = re.compile(r"^(User|Assistant):\s*$", re.IGNORECASE)
+_GENERIC_ROLE_LINE = re.compile(
+    r"^(User|Assistant|You said|Claude responded):(?:[ \t]*(.*))?$",
+    re.IGNORECASE,
+)
 
 
 class ChatGPTTranscriptError(ValueError):
@@ -85,7 +88,7 @@ def parse_chatgpt_transcript(data: bytes) -> NormalizedConversation:
 
 
 def parse_labeled_transcript(data: bytes) -> NormalizedConversation:
-    """Parse a provider-neutral transcript using standalone User:/Assistant: labels."""
+    """Parse normalized role labels and Claude's visible copied-transcript labels."""
     if len(data) > MAX_TRANSCRIPT_BYTES:
         raise ChatGPTTranscriptError("Transcript exceeds the 10 MiB import limit.")
     try:
@@ -111,12 +114,15 @@ def parse_labeled_transcript(data: bytes) -> NormalizedConversation:
         match = _GENERIC_ROLE_LINE.fullmatch(line.strip())
         if match:
             finish()
-            role = "user" if match.group(1).lower() == "user" else "assistant"
+            marker = match.group(1).lower()
+            role = "user" if marker in {"user", "you said"} else "assistant"
+            if match.group(2):
+                chunks.append(match.group(2))
         elif role is not None:
             chunks.append(line)
         elif line.strip():
             raise ChatGPTTranscriptError(
-                "Transcript must begin with a standalone 'User:' or 'Assistant:' line."
+                "Transcript must begin with a User:/Assistant: or Claude 'You said:'/'Claude responded:' role line."
             )
     finish()
     if not messages:
@@ -136,7 +142,7 @@ def import_labeled_transcript_data(
     normalized = parse_labeled_transcript(data)
     return _persist_transcript(
         normalized, source_url.strip(), match.platform, session, project,
-        parser_version="provider-copied-transcript-v1",
+        parser_version="provider-copied-transcript-v2",
     )
 
 
