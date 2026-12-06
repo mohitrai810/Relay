@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta property="og:title" content="Migrato rollback discussion" />
+    <title>ChatGPT</title>
+    <script>
+      const unrelated = "data-message-author-role=assistant should not parse this";
+    </script>
+  </head>
+  <body>
+    <nav>Unrelated navigation text</nav>
+    <main>
+      <div data-message-author-role="user" data-message-id="user-1">
+        <div><p>How should rollback work?</p></div>
+      </div>
+      <div data-message-author-role="assistant" data-message-id="assistant-1" data-parent-message-id="user-1">
+        <div><p>Keep the previous release available.</p><p>Verify it before switching.</p></div>
+      </div>
+      <div data-message-author-role="system" data-message-id="system-1">
+        Hidden system content is not part of the shared transcript.
+      </div>
+    </main>
+  </body>
+</html>

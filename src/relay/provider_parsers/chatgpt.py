@@ -1,0 +1,146 @@
+"""Best-effort parser for server-rendered ChatGPT share-page message nodes."""
+
+from html.parser import HTMLParser
+import re
+
+from relay.normalization import NormalizedConversation, NormalizedMessage
+
+
+class ChatGPTParseError(ValueError):
+    """The saved page did not contain recognizable ChatGPT message nodes."""
+
+
+_VOID_TAGS = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+)
+_BLOCK_TAGS = frozenset(
+    {"address", "article", "blockquote", "div", "h1", "h2", "h3", "li", "ol", "p", "pre", "section", "ul"}
+)
+
+
+class _MessageHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.open_tags: list[str] = []
+        self.active: dict | None = None
+        self.messages: list[NormalizedMessage] = []
+        self.document_title: list[str] = []
+        self.og_title: str | None = None
+        self.in_title = False
+        self.ignored_tags: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        depth = len(self.open_tags)
+
+        if tag == "title":
+            self.in_title = True
+        if tag == "meta":
+            prop = (attributes.get("property") or "").lower()
+            if prop == "og:title":
+                self.og_title = attributes.get("content")
+
+        role = (attributes.get("data-message-author-role") or "").lower()
+        if role in {"user", "assistant"}:
+            if self.active is not None:
+                self._finish_message()
+            self.active = {
+                "tag": tag,
+                "depth": depth,
+                "role": role,
+                "chunks": [],
+                "provider_id": attributes.get("data-message-id"),
+                "parent_id": attributes.get("data-parent-message-id"),
+            }
+
+        if tag in {"script", "style"}:
+            self.ignored_tags.append(tag)
+        elif self.active is not None and tag in _BLOCK_TAGS:
+            self._append_newline()
+
+        if tag not in _VOID_TAGS:
+            self.open_tags.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+
+        if tag in {"script", "style"}:
+            for index in range(len(self.ignored_tags) - 1, -1, -1):
+                if self.ignored_tags[index] == tag:
+                    del self.ignored_tags[index]
+                    break
+
+        if (
+            self.active is not None
+            and self.active["tag"] == tag
+            and len(self.open_tags) == self.active["depth"] + 1
+        ):
+            self._finish_message()
+        elif self.active is not None and tag in _BLOCK_TAGS:
+            self._append_newline()
+
+        for index in range(len(self.open_tags) - 1, -1, -1):
+            if self.open_tags[index] == tag:
+                del self.open_tags[index:]
+                break
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.document_title.append(data)
+        if self.active is not None and not self.ignored_tags:
+            self.active["chunks"].append(data)
+
+    def _append_newline(self):
+        if self.active is not None:
+            chunks = self.active["chunks"]
+            if chunks and not chunks[-1].endswith("\n"):
+                chunks.append("\n")
+
+    def _finish_message(self):
+        active = self.active
+        if active is None:
+            return
+        raw_text = "".join(active["chunks"])
+        lines = [re.sub(r"[ \t\f\v]+", " ", line).strip() for line in raw_text.splitlines()]
+        content = "\n".join(line for line in lines if line)
+        if content:
+            self.messages.append(
+                NormalizedMessage(
+                    role=active["role"],
+                    content=content,
+                    sequence=len(self.messages),
+                    provider_message_id=active["provider_id"],
+                    parent_provider_message_id=active["parent_id"],
+                    metadata={"extraction": "data-message-author-role"},
+                )
+            )
+        self.active = None
+
+
+def parse_chatgpt_share_page(body: bytes) -> NormalizedConversation:
+    """Parse user/assistant text from explicit role-marked server HTML nodes.
+
+    This intentionally does not execute scripts or infer conversation text
+    from arbitrary page content. Client-rendered pages without these nodes fail
+    with a clear error and need a provider-specific adapter update.
+    """
+    parser = _MessageHTMLParser()
+    parser.feed(body.decode("utf-8-sig", errors="replace"))
+    parser.close()
+    if parser.active is not None:
+        parser._finish_message()
+    if not parser.messages:
+        raise ChatGPTParseError(
+            "No server-rendered user/assistant message nodes were found. "
+            "The provider page may be client-rendered or its format may have changed."
+        )
+
+    title = (parser.og_title or " ".join(parser.document_title)).strip()
+    if title.lower() in {"chatgpt", "chatgpt - openai"}:
+        title = ""
+    return NormalizedConversation(title=title or None, messages=tuple(parser.messages))

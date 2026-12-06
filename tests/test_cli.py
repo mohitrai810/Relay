@@ -2,6 +2,7 @@ from typer.testing import CliRunner
 
 from relay.cli.main import app
 
+
 runner = CliRunner()
 
 

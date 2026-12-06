@@ -1,32 +1,35 @@
-# Python
+.venv/
 __pycache__/
 *.py[cod]
-*.egg-info/
+# Python build artifacts
 dist/
 build/
+*.egg-info/
 
-# Virtual environment
+# Virtual environments
 .venv/
 venv/
+
+# IDE settings
+.vscode/
+.idea/
 
 # Testing
 .pytest_cache/
 .coverage
+htmlcov/
 
-# IDE
-.vscode/
-.idea/
+# Operating system files
+.DS_Store
+Thumbs.db
 
-# Environment variables
-.env
-.env.*
-
-# Relay local data
+# Relay's local project data and imported source archive
 .relay/
-relay.db
+*.db
 *.sqlite
 *.sqlite3
 
-# OS
-.DS_Store
-Thumbs.db
+# Local environment files may contain credentials or private paths
+.env
+.env.*
+!.env.example

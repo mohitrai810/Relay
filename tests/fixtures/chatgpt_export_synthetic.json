@@ -1,0 +1,59 @@
+[
+  {
+    "id": "conv-123",
+    "title": "Rollback plan",
+    "current_node": "assistant-final",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": ["user-1"]
+      },
+      "user-1": {
+        "id": "user-1",
+        "message": {
+          "id": "provider-user-1",
+          "author": {"role": "user"},
+          "create_time": 1765000000,
+          "content": {"content_type": "text", "parts": ["We decided to preserve the previous release."]}
+        },
+        "parent": "root",
+        "children": ["assistant-1", "assistant-alt"]
+      },
+      "assistant-1": {
+        "id": "assistant-1",
+        "message": {
+          "id": "provider-assistant-1",
+          "author": {"role": "assistant"},
+          "content": {"content_type": "text", "parts": ["Keep a verified backup."]}
+        },
+        "parent": "user-1",
+        "children": ["assistant-final"]
+      },
+      "assistant-final": {
+        "id": "assistant-final",
+        "message": {
+          "id": "provider-assistant-final",
+          "author": {"role": "assistant"},
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": ["Switch only after verification.", {"content_type": "image_asset_pointer", "asset_pointer": "private-asset-placeholder"}]
+          }
+        },
+        "parent": "assistant-1",
+        "children": []
+      },
+      "assistant-alt": {
+        "id": "assistant-alt",
+        "message": {
+          "id": "provider-assistant-alt",
+          "author": {"role": "assistant"},
+          "content": {"content_type": "text", "parts": ["Alternative branch not selected."]}
+        },
+        "parent": "user-1",
+        "children": []
+      }
+    }
+  }
+]

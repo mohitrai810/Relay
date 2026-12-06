@@ -1,0 +1,150 @@
+"""Bounded HTTPS retrieval for recognized public conversation share links."""
+
+from dataclasses import dataclass
+import http.client
+import ipaddress
+import socket
+import ssl
+import time
+from urllib.parse import urlsplit
+
+from relay.sources import detect_source_url
+
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+CONNECT_TIMEOUT_SECONDS = 10
+TOTAL_TIMEOUT_SECONDS = 30
+
+
+class FetchError(Exception):
+    """A share page could not be fetched under Relay's safety rules."""
+
+
+@dataclass(frozen=True)
+class FetchedPage:
+    status_code: int
+    content_type: str
+    body: bytes
+
+
+def _resolve_public_addresses(host: str, port: int):
+    try:
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise FetchError(f"Could not resolve provider host: {exc}") from exc
+
+    addresses = []
+    for family, socktype, proto, _canonname, sockaddr in records:
+        try:
+            address = ipaddress.ip_address(sockaddr[0])
+        except ValueError as exc:
+            raise FetchError("Provider DNS returned an invalid IP address.") from exc
+        if not address.is_global:
+            raise FetchError("Provider DNS resolved to a non-public IP address.")
+        addresses.append((family, socktype, proto, sockaddr))
+
+    if not addresses:
+        raise FetchError("Provider host did not resolve to an IP address.")
+    return addresses
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that connects to a previously validated DNS answer."""
+
+    def __init__(self, host, port, address_record, *, timeout, context):
+        super().__init__(host, port=port, timeout=timeout, context=context)
+        self._address_record = address_record
+
+    def connect(self):
+        family, socktype, proto, sockaddr = self._address_record
+        sock = socket.socket(family, socktype, proto)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(sockaddr)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+def fetch_shared_page(url: str) -> FetchedPage:
+    """Fetch a provider share page with pinned public DNS and bounded content.
+
+    Redirects are intentionally refused: a redirect target must be reviewed by
+    the provider adapter and pass the same allowlist and DNS checks first.
+    """
+    cleaned = url.strip()
+    match = detect_source_url(cleaned)
+    if match is None:
+        raise FetchError("URL is not a recognized HTTPS conversation share link.")
+
+    parsed = urlsplit(cleaned)
+    host = parsed.hostname.lower().rstrip(".")
+    port = parsed.port or 443
+    addresses = _resolve_public_addresses(host, port)
+    context = ssl.create_default_context()
+    connection = _PinnedHTTPSConnection(
+        host,
+        port,
+        addresses[0],
+        timeout=CONNECT_TIMEOUT_SECONDS,
+        context=context,
+    )
+    request_target = parsed.path or "/"
+    if parsed.query:
+        request_target += f"?{parsed.query}"
+
+    started = time.monotonic()
+    try:
+        connection.request(
+            "GET",
+            request_target,
+            headers={
+                "Host": host,
+                "User-Agent": "Relay/0.1 (public share retrieval)",
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+            },
+        )
+        response = connection.getresponse()
+        if response.status in (301, 302, 303, 307, 308):
+            raise FetchError("Provider redirected this link; redirects are not followed.")
+        if response.status != 200:
+            raise FetchError(f"Provider returned HTTP {response.status} {response.reason}.")
+
+        content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type not in {"text/html", "application/xhtml+xml"}:
+            raise FetchError(f"Expected an HTML share page, received '{content_type or 'unknown'}'.")
+
+        length = response.getheader("Content-Length")
+        if length:
+            try:
+                if int(length) > MAX_RESPONSE_BYTES:
+                    raise FetchError("Share page exceeds Relay's 2 MiB response limit.")
+            except ValueError as exc:
+                raise FetchError("Provider returned an invalid Content-Length header.") from exc
+
+        chunks = []
+        size = 0
+        while True:
+            remaining = TOTAL_TIMEOUT_SECONDS - (time.monotonic() - started)
+            if remaining <= 0:
+                raise FetchError("Share page retrieval exceeded Relay's 30 second limit.")
+            if connection.sock is not None:
+                connection.sock.settimeout(min(CONNECT_TIMEOUT_SECONDS, remaining))
+            chunk = response.read1(min(64 * 1024, MAX_RESPONSE_BYTES + 1 - size))
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > MAX_RESPONSE_BYTES:
+                raise FetchError("Share page exceeds Relay's 2 MiB response limit.")
+            chunks.append(chunk)
+
+        return FetchedPage(200, content_type, b"".join(chunks))
+    except FetchError:
+        raise
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise FetchError(f"Secure retrieval failed: {exc}") from exc
+    finally:
+        connection.close()
