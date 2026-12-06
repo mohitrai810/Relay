@@ -39,25 +39,34 @@ matches; it does not read repository files or claim tests passed. See
 
 Relay does not call an LLM by default. `relay memory extract` uses local phrase
 rules. The opt-in `relay memory extract-llm` command can send new conversation
-messages to an explicitly selected OpenAI or Hugging Face model, but only when
-you pass `--confirm-external`. It requires `OPENAI_API_KEY` or `HF_TOKEN` in the
-local process environment. OpenAI API usage is billed to the user's OpenAI API
-account; a ChatGPT subscription does not supply API credits. Hugging Face mode
-checks for a currently live provider marked free with structured-output support
-and pins that provider; it refuses paid fallback. Hugging Face currently lists
-no included monthly inference credits for free accounts, so a zero-priced model
-provider must be available for a test call to proceed. Availability can change
-and the command may fail if no such provider is available. Hugging Face routes
-requests through its service to the provider serving the selected model.
-With a local `HF_TOKEN`, `relay memory models --provider huggingface` lists
-models whose current provider metadata meets Relay's free/structured-output
-checks.
+messages to an explicitly selected OpenAI, Hugging Face, or OpenRouter model,
+but only when you pass `--confirm-external`. It requires `OPENAI_API_KEY`,
+`HF_TOKEN`, or `OPENROUTER_API_KEY` in the local process environment. OpenAI API
+usage is billed to the user's OpenAI API account; a ChatGPT subscription does
+not supply API credits.
+
+Hugging Face mode checks for a currently live provider marked free with
+structured-output support and pins that provider; it refuses paid fallback.
+Availability can change. Hugging Face routes requests through its service to
+the provider serving the selected model. `relay memory models --provider
+huggingface` lists models whose current provider metadata meets Relay's checks.
+
+OpenRouter mode defaults to `openrouter/free`, its router for currently free
+models, and requests only models that support Relay's structured output. You
+can instead pass a model ID ending in `:free`; Relay refuses IDs that do not
+indicate free mode. `relay memory models --provider openrouter` lists
+currently zero-price `:free` chat models that advertise structured-output
+support. Availability and rate limits can change; no paid fallback is allowed.
+The request is sent to OpenRouter and its selected model provider, so review
+that provider's data-handling terms before sending private conversation text.
+See [OpenRouter free models](https://openrouter.ai/openrouter/free) and the
+[model catalog](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties).
 
 Model results are schema-validated, must quote exact message text, and must cite
 a message from the submitted batch. Relay saves them only as proposed memories;
-human review is still required. To score a labeled fixture, use
-`python -m tools.evaluate_llm_extraction <fixture.json> --provider huggingface
---model <owner/model> --confirm-external`. The checked-in fixture is synthetic;
+human review is still required. To score a labeled fixture through OpenRouter,
+use `python -m tools.evaluate_llm_extraction <fixture.json> --provider
+openrouter --confirm-external`; it defaults to `openrouter/free`. The checked-in fixture is synthetic;
 it is suitable for plumbing tests, not product-accuracy claims. Never put API
 tokens or real conversation fixtures in Git.
 
@@ -135,6 +144,8 @@ relay conversation show <conversation-id> --project Migrato
 relay memory add --project Migrato --kind constraint --text "Keep rollback available"
 relay memory extract --project Migrato
 relay memory extract --project Migrato --include-assistant
+relay memory models --provider openrouter
+relay memory extract-llm --project Migrato --provider openrouter --confirm-external
 relay memory list --project Migrato
 relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
 relay memory delete <memory-id> --project Migrato
@@ -147,6 +158,24 @@ relay repo evidence src/rollback.py --project Migrato --lines 12:24
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --output HANDOFF.md
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --tokenizer o200k_base --output HANDOFF.md
 ```
+
+To test OpenRouter locally in PowerShell without putting the key in shell
+history or chat, enter it at the secure prompt. The environment value lasts
+only for this PowerShell window:
+
+```powershell
+$secureKey = Read-Host "OpenRouter API key" -AsSecureString
+$env:OPENROUTER_API_KEY = [System.Net.NetworkCredential]::new("", $secureKey).Password
+Remove-Variable secureKey
+relay memory models --provider openrouter
+relay memory extract-llm --project Migrato --provider openrouter --confirm-external
+Remove-Item Env:OPENROUTER_API_KEY
+```
+
+The second command sends new user messages in the selected project to
+OpenRouter and saves only reviewable memory proposals. Start with a project and
+conversation text you are comfortable sending; `--include-assistant` is
+optional and off by default.
 
 Saved sources are project-scoped and duplicate URLs are ignored. They remain
 pending until fetched. Fetching stores the latest bounded HTML response in the

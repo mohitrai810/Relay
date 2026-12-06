@@ -83,6 +83,77 @@ class HuggingFaceFreeModel:
     providers: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class OpenRouterFreeModel:
+    model: str
+    name: str
+    context_length: int | None
+
+
+def _is_zero_price(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        return float(value) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def list_openrouter_free_models(token: str) -> tuple[OpenRouterFreeModel, ...]:
+    """List OpenRouter chat models currently priced at zero and supporting schemas."""
+    if not token.strip():
+        raise LLMExtractionError("An OpenRouter API key is required.")
+    response = _http_json(
+        "https://openrouter.ai/api/v1/models", token=token,
+        max_bytes=MAX_MODEL_CATALOG_BYTES,
+    )
+    entries = response.get("data")
+    if not isinstance(entries, list):
+        raise LLMExtractionError("OpenRouter returned an invalid model catalog.")
+    models = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        model_id = entry.get("id")
+        pricing = entry.get("pricing")
+        supported = entry.get("supported_parameters")
+        if (
+            not isinstance(model_id, str)
+            or not isinstance(pricing, dict)
+            or not _is_zero_price(pricing.get("prompt"))
+            or not _is_zero_price(pricing.get("completion"))
+            or ("request" in pricing and not _is_zero_price(pricing["request"]))
+            or not isinstance(supported, list)
+            or "structured_outputs" not in supported
+        ):
+            continue
+        # OpenRouter documents :free variants as no-cost. Other $0 entries may
+        # still require an account balance, so do not advertise them as free.
+        if not model_id.endswith(":free"):
+            continue
+        models.append(OpenRouterFreeModel(
+            model=model_id,
+            name=entry.get("name") if isinstance(entry.get("name"), str) else model_id,
+            context_length=(
+                entry.get("context_length")
+                if isinstance(entry.get("context_length"), int)
+                and not isinstance(entry.get("context_length"), bool)
+                else None
+            ),
+        ))
+    return tuple(sorted(models, key=lambda item: item.model.casefold()))
+
+
+def _validate_openrouter_free_model(model: str) -> None:
+    if model == "openrouter/free":
+        return
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:free", model):
+        raise LLMExtractionError(
+            "OpenRouter model must be 'openrouter/free' or a model ID ending in ':free'; "
+            "Relay refuses paid models in free-test mode."
+        )
+
+
 def _http_json(
     url: str,
     *,
@@ -187,8 +258,12 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
         hf_provider = _choose_hf_free_provider(model, token)
         endpoint = "https://router.huggingface.co/v1/chat/completions"
         selected_model = f"{model}:{hf_provider}"
+    elif provider == "openrouter":
+        _validate_openrouter_free_model(model)
+        endpoint = "https://openrouter.ai/api/v1/chat/completions"
+        selected_model = model
     else:
-        raise LLMExtractionError("Provider must be 'openai' or 'huggingface'.")
+        raise LLMExtractionError("Provider must be 'openai', 'huggingface', or 'openrouter'.")
 
     response = _http_json(
         endpoint,
@@ -209,6 +284,7 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
                     "schema": _OUTPUT_SCHEMA,
                 },
             },
+            **({"provider": {"require_parameters": True}} if provider == "openrouter" else {}),
         },
     )
     choices = response.get("choices")
@@ -297,8 +373,10 @@ def extract_llm_proposals(
     ``completion`` is a test seam; production calls always use the pinned HTTPS APIs.
     The caller must obtain explicit consent before passing private messages here.
     """
-    if provider not in {"openai", "huggingface"}:
-        raise LLMExtractionError("Provider must be 'openai' or 'huggingface'.")
+    if provider not in {"openai", "huggingface", "openrouter"}:
+        raise LLMExtractionError("Provider must be 'openai', 'huggingface', or 'openrouter'.")
+    if provider == "openrouter":
+        _validate_openrouter_free_model(model)
     if not model.strip() or not token.strip():
         raise LLMExtractionError("A model name and provider token are required.")
     ruleset_version = _scan_version(provider, model, include_assistant)

@@ -107,16 +107,26 @@ early CLI foundation, not a validated continuity product.
   Changed conversations clear stale scan records; a ruleset version change permits
   reprocessing.
 - `relay memory extract-llm` can send new messages to an explicitly selected
-  OpenAI or Hugging Face model after `--confirm-external`. It requires the
+  OpenAI, Hugging Face, or OpenRouter model after `--confirm-external`. It
+  requires the
   matching local environment token, validates strict structured output, accepts
   only exact excerpts with message IDs from the same batch, and saves only
   reviewable proposals. Hugging Face mode pins a live provider currently marked
   free with structured-output support and refuses paid fallback; free availability
-  is not guaranteed. Automated tests mock both provider paths; no live model call
+  is not guaranteed. Automated tests mock all provider paths; no live model call
   has been made.
+- OpenRouter mode defaults to its `openrouter/free` model router or permits a
+  model ID ending in `:free`. Relay requires structured-output support, sets
+  provider `require_parameters`, lists only zero-price free variants from the
+  model catalog, and refuses other model IDs to prevent accidental paid calls.
+  Requests transit OpenRouter and the selected underlying provider. Automated
+  tests mock the API; no real API key or conversation has been sent.
 - `relay memory models --provider huggingface` lists current models whose
   metadata marks a live provider as both zero-priced and structured-output
   capable; a local `HF_TOKEN` is required and no conversation text is sent.
+- `relay memory models --provider openrouter` lists free `:free` models whose
+  catalog advertises zero input/output pricing and schema output. A local
+  `OPENROUTER_API_KEY` is required; discovery sends no conversation text.
 - `python -m tools.evaluate_llm_extraction <fixture.json> --provider huggingface
   --model <owner/model> --confirm-external` scores an LLM on a labeled fixture.
   It sends only that fixture to the selected provider and reports precision and

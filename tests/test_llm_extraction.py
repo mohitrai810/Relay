@@ -10,11 +10,14 @@ from relay.database import Base
 from relay.llm_extraction import (
     LLMExtractionError,
     _Message,
+    OpenRouterFreeModel,
     _choose_hf_free_provider,
     _complete_chat,
+    _validate_openrouter_free_model,
     _validated_items,
     extract_llm_proposals,
     list_huggingface_free_models,
+    list_openrouter_free_models,
 )
 from relay.llm_extraction_eval import evaluate_llm_fixture
 from relay.models import (
@@ -153,6 +156,52 @@ def test_huggingface_model_discovery_filters_paid_and_non_structured_providers(m
     ]
 
 
+def test_openrouter_free_model_discovery_filters_paid_and_unstructured_models(monkeypatch):
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda url, token, payload=None, max_bytes=None: {
+            "data": [
+                {
+                    "id": "org/free-schema:free", "name": "Free Schema",
+                    "context_length": 8192,
+                    "pricing": {"prompt": "0", "completion": "0"},
+                    "supported_parameters": ["structured_outputs"],
+                },
+                {
+                    "id": "org/paid:free", "pricing": {"prompt": "0", "completion": "0.1"},
+                    "supported_parameters": ["structured_outputs"],
+                },
+                {
+                    "id": "org/free-no-schema:free", "pricing": {"prompt": "0", "completion": "0"},
+                    "supported_parameters": ["temperature"],
+                },
+                {
+                    "id": "org/zero-price-unfunded", "pricing": {"prompt": "0", "completion": "0"},
+                    "supported_parameters": ["structured_outputs"],
+                },
+            ]
+        },
+    )
+
+    models = list_openrouter_free_models("router-test-token")
+
+    assert [(item.model, item.name, item.context_length) for item in models] == [
+        ("org/free-schema:free", "Free Schema", 8192),
+    ]
+
+
+def test_openrouter_free_mode_refuses_paid_model_ids_before_network(monkeypatch):
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda *_args, **_kwargs: pytest.fail("must validate model ID before network"),
+    )
+    _validate_openrouter_free_model("openrouter/free")
+    _validate_openrouter_free_model("org/model:free")
+    for model in ("org/model", "org/model:paid", "bad model:free"):
+        with pytest.raises(LLMExtractionError, match="refuses paid models"):
+            _validate_openrouter_free_model(model)
+
+
 def test_openai_and_huggingface_requests_use_strict_json_schema(monkeypatch):
     calls = []
 
@@ -169,13 +218,21 @@ def test_openai_and_huggingface_requests_use_strict_json_schema(monkeypatch):
     for provider, token, expected_model in [
         ("openai", "openai-test-token", "gpt-test"),
         ("huggingface", "hf-test-token", "owner/model:free-provider"),
+        ("openrouter", "router-test-token", "openrouter/free"),
     ]:
-        result = _complete_chat(provider, "gpt-test" if provider == "openai" else "owner/model", token, "[]")
+        selected = {
+            "openai": "gpt-test",
+            "huggingface": "owner/model",
+            "openrouter": "openrouter/free",
+        }[provider]
+        result = _complete_chat(provider, selected, token, "[]")
         assert result == '{"items": []}'
         payload = calls[-1][2]
         assert payload["model"] == expected_model
         assert payload["response_format"]["json_schema"]["strict"] is True
         assert payload["response_format"]["json_schema"]["schema"]["additionalProperties"] is False
+        if provider == "openrouter":
+            assert payload["provider"] == {"require_parameters": True}
 
 
 def test_llm_extraction_saves_proposals_with_evidence_and_is_idempotent(llm_db):
@@ -229,6 +286,47 @@ def test_llm_cli_requires_explicit_external_data_confirmation():
     assert "--confirm-external" in result.output
 
 
+def test_openrouter_cli_requires_confirmation_and_local_key(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    no_consent = CliRunner().invoke(app, [
+        "memory", "extract-llm", "--project", "Test", "--provider", "openrouter",
+    ])
+    assert no_consent.exit_code != 0
+    assert "--confirm-external" in no_consent.output
+
+    no_key = CliRunner().invoke(app, [
+        "memory", "extract-llm", "--project", "Test", "--provider", "openrouter",
+        "--confirm-external",
+    ])
+    assert no_key.exit_code != 0
+    assert "OPENROUTER_API_KEY" in no_key.output
+    assert "paste it into chat" in no_key.output
+
+
+def test_openrouter_model_discovery_requires_local_key(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    result = CliRunner().invoke(app, ["memory", "models", "--provider", "openrouter"])
+    assert result.exit_code != 0
+    assert "OPENROUTER_API_KEY" in result.output
+
+
+def test_openrouter_model_discovery_displays_only_current_free_models(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-token")
+    observed = []
+
+    def fake_list(token):
+        observed.append(token)
+        return (OpenRouterFreeModel("org/model:free", "Free Model", 8192),)
+
+    monkeypatch.setattr("relay.cli.main.list_openrouter_free_models", fake_list)
+    result = CliRunner().invoke(app, ["memory", "models", "--provider", "openrouter"])
+
+    assert result.exit_code == 0
+    assert "org/model:free" in result.output
+    assert "Free Model" in result.output
+    assert observed == ["router-test-token"]
+
+
 def test_llm_evaluator_scores_mocked_provider_output(tmp_path):
     fixture = tmp_path / "labeled.json"
     fixture.write_text(json.dumps({
@@ -264,4 +362,38 @@ def test_llm_evaluator_scores_mocked_provider_output(tmp_path):
     assert scores.true_positives == 1
     assert scores.false_positives == ()
     assert scores.false_negatives == ()
+    assert scores.precision == scores.recall == 1.0
+
+
+def test_openrouter_fixture_evaluation_uses_openrouter_free_router(tmp_path):
+    fixture = tmp_path / "labeled.json"
+    fixture.write_text(json.dumps({
+        "include_assistant": False,
+        "items": [{
+            "role": "user",
+            "content": "Keep TLS certificate verification enabled.",
+            "expected": [{
+                "kind": "constraint",
+                "content": "Keep TLS certificate verification enabled.",
+            }],
+        }],
+    }), encoding="utf-8")
+    calls = []
+
+    def fake_completion(provider, model, token, payload):
+        calls.append((provider, model, token))
+        message = json.loads(payload)[0]
+        return json.dumps({"items": [{
+            "kind": "constraint",
+            "content": message["text"],
+            "source_message_id": message["message_id"],
+        }]})
+
+    scores = evaluate_llm_fixture(
+        fixture, provider="openrouter", model="openrouter/free", token="router-test-token",
+        completion=fake_completion,
+    )
+
+    assert calls == [("openrouter", "openrouter/free", "router-test-token")]
+    assert scores.true_positives == 1
     assert scores.precision == scores.recall == 1.0
