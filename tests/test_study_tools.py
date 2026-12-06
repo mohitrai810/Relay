@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from tools.evaluate_comparison import evaluate_batch
+from tools.prepare_study import create_template, merge_blind_ratings, prepare_blind_packet
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "comparison_eval_synthetic.json"
+
+
+def test_batch_evaluator_aggregates_multiple_labeled_cases(tmp_path):
+    import_dir = tmp_path / "cases"
+    import_dir.mkdir()
+    for name in ("case-1", "case-2"):
+        (import_dir / f"{name}.json").write_bytes(FIXTURE.read_bytes())
+
+    results = evaluate_batch(import_dir)
+
+    assert results["baseline"].cases == 2
+    assert results["baseline"].mean_decision_recall == 0.5
+    assert results["relay"].mean_decision_recall == 1.0
+    assert results["relay"].within_budget_cases == 2
+
+
+def test_template_creation_is_explicit_and_avoids_overwrite(tmp_path):
+    path = tmp_path / "case.json"
+    create_template(path, task="Add rollback checks", budget_tokens=4000)
+    template = json.loads(path.read_text(encoding="utf-8"))
+    assert template["task"] == "Add rollback checks"
+    assert template["budget_tokens"] == 4000
+    assert template["outputs"]["baseline"]["text"] == ""
+    with pytest.raises(FileExistsError):
+        create_template(path, task="Overwrite attempt", budget_tokens=4000)
+
+
+def test_blind_packet_keeps_mapping_in_a_separate_file(tmp_path):
+    packet_path, key_path = prepare_blind_packet(FIXTURE, tmp_path / "blind", seed=12)
+    packet = json.loads(packet_path.read_text(encoding="utf-8"))
+    key = json.loads(key_path.read_text(encoding="utf-8"))
+
+    assert set(packet["outputs"]) == {"A", "B"}
+    assert set(key["mapping"]) == {"A", "B"}
+    assert set(key["mapping"].values()) == {"baseline", "relay"}
+    assert "baseline" not in packet["outputs"]
+    assert "relay" not in packet["outputs"]
+    assert all(output["continuation_rating"] is None for output in packet["outputs"].values())
+    with pytest.raises(FileExistsError):
+        prepare_blind_packet(FIXTURE, tmp_path / "blind", seed=12)
+
+
+def test_blind_ratings_merge_back_by_private_answer_key(tmp_path):
+    packet_path, key_path = prepare_blind_packet(FIXTURE, tmp_path / "blind", seed=12)
+    packet = json.loads(packet_path.read_text(encoding="utf-8"))
+    packet["outputs"]["A"]["continuation_rating"] = 4
+    packet["outputs"]["B"]["continuation_rating"] = 2
+    packet_path.write_text(json.dumps(packet), encoding="utf-8")
+    key = json.loads(key_path.read_text(encoding="utf-8"))
+    output_path = tmp_path / "rated.json"
+
+    merge_blind_ratings(packet_path, key_path, FIXTURE, output_path)
+
+    rated = json.loads(output_path.read_text(encoding="utf-8"))
+    for label, system in key["mapping"].items():
+        assert rated["outputs"][system]["continuation_rating"] == packet["outputs"][label]["continuation_rating"]
+    with pytest.raises(FileExistsError):
+        merge_blind_ratings(packet_path, key_path, FIXTURE, output_path)

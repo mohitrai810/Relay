@@ -28,6 +28,7 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
+study/
 
 # Local environment files may contain credentials or private paths
 .env

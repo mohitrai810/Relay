@@ -44,6 +44,28 @@ class OutputMetrics:
         return self.estimated_tokens <= self.budget_tokens
 
 
+@dataclass(frozen=True)
+class BatchMetrics:
+    cases: int
+    mean_decision_recall: float
+    unsupported_claims_present: int
+    unsupported_claims_total: int
+    evidence_valid: int
+    evidence_emitted: int
+    mean_budget_fraction: float
+    within_budget_cases: int
+    rated_cases: int
+    mean_continuation_rating: float | None
+
+    @property
+    def unsupported_claim_rate(self) -> float:
+        return self.unsupported_claims_present / self.unsupported_claims_total if self.unsupported_claims_total else 0.0
+
+    @property
+    def evidence_validity(self) -> float | None:
+        return self.evidence_valid / self.evidence_emitted if self.evidence_emitted else None
+
+
 def _validate_phrases(items: object, label: str) -> list[dict]:
     if not isinstance(items, list):
         raise ValueError(f"{label} must be an array.")
@@ -64,6 +86,8 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
     text = output["text"]
     normalized = " ".join(text.casefold().split())
     required = _validate_phrases(payload.get("required_items"), "required_items")
+    if not required:
+        raise ValueError("required_items must contain at least one labeled item.")
     unsupported = _validate_phrases(payload.get("unsupported_claims", []), "unsupported_claims")
     references = payload.get("evidence_references", {})
     if not isinstance(references, dict) or not all(
@@ -71,7 +95,7 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
     ):
         raise ValueError("evidence_references must map reference strings to booleans.")
     budget = payload.get("budget_tokens")
-    if not isinstance(budget, int) or budget <= 0:
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
         raise ValueError("budget_tokens must be a positive integer.")
 
     required_found = sum(
@@ -85,7 +109,9 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
     emitted_refs = EVIDENCE_MARKER.findall(text)
     evidence_valid = sum(references.get(ref, False) for ref in emitted_refs)
     rating = output.get("continuation_rating")
-    if rating is not None and (not isinstance(rating, int) or rating < 1 or rating > 5):
+    if rating is not None and (
+        not isinstance(rating, int) or isinstance(rating, bool) or rating < 1 or rating > 5
+    ):
         raise ValueError("continuation_rating must be an integer from 1 to 5 or null.")
 
     # Deliberately approximate until the study selects a target tokenizer.
@@ -110,6 +136,8 @@ def evaluate_comparison(path: Path) -> dict[str, OutputMetrics]:
         raise ValueError(f"Could not read comparison fixture: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError("Comparison fixture must be a JSON object.")
+    if not isinstance(payload.get("task"), str) or not payload["task"].strip():
+        raise ValueError("Comparison fixture needs a non-empty task.")
     outputs = payload.get("outputs")
     if not isinstance(outputs, dict) or not {"baseline", "relay"} <= outputs.keys():
         raise ValueError("outputs must contain both baseline and relay entries.")
@@ -117,6 +145,35 @@ def evaluate_comparison(path: Path) -> dict[str, OutputMetrics]:
         name: _evaluate_output(payload, outputs[name])
         for name in ("baseline", "relay")
     }
+
+
+def evaluate_batch(directory: Path) -> dict[str, BatchMetrics]:
+    paths = sorted(path for path in directory.glob("*.json") if not path.stem.endswith("_template"))
+    if not paths:
+        raise ValueError(f"No comparison JSON fixtures found in {directory}.")
+    totals: dict[str, list[OutputMetrics]] = {"baseline": [], "relay": []}
+    for path in paths:
+        for name, metrics in evaluate_comparison(path).items():
+            totals[name].append(metrics)
+
+    summaries = {}
+    for name, cases in totals.items():
+        rated = [item.continuation_rating for item in cases if item.continuation_rating is not None]
+        summaries[name] = BatchMetrics(
+            cases=len(cases),
+            mean_decision_recall=sum(item.decision_recall for item in cases) / len(cases),
+            unsupported_claims_present=sum(item.unsupported_claims_present for item in cases),
+            unsupported_claims_total=sum(item.unsupported_claims_total for item in cases),
+            evidence_valid=sum(item.evidence_valid for item in cases),
+            evidence_emitted=sum(item.evidence_emitted for item in cases),
+            mean_budget_fraction=sum(
+                item.estimated_tokens / item.budget_tokens for item in cases
+            ) / len(cases),
+            within_budget_cases=sum(item.within_budget for item in cases),
+            rated_cases=len(rated),
+            mean_continuation_rating=sum(rated) / len(rated) if rated else None,
+        )
+    return summaries
 
 
 def _format_rate(value: float | None) -> str:
@@ -127,7 +184,25 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python -m tools.evaluate_comparison <labeled-fixture.json>")
     try:
-        metrics = evaluate_comparison(Path(sys.argv[1]))
+        path = Path(sys.argv[1])
+        if path.is_dir():
+            summaries = evaluate_batch(path)
+            print("Batch comparison; token counts remain approximate char/4 estimates.")
+            for name, result in summaries.items():
+                print(
+                    f"{name}: cases={result.cases}, mean_decision_recall="
+                    f"{result.mean_decision_recall:.1%}, unsupported_claims="
+                    f"{result.unsupported_claims_present}/{result.unsupported_claims_total} "
+                    f"({result.unsupported_claim_rate:.1%}), evidence_validity="
+                    f"{result.evidence_valid}/{result.evidence_emitted} "
+                    f"({_format_rate(result.evidence_validity)}), mean_budget_fraction="
+                    f"{result.mean_budget_fraction:.1%}, within_budget="
+                    f"{result.within_budget_cases}/{result.cases}, continuation_rating="
+                    f"{result.mean_continuation_rating if result.mean_continuation_rating is not None else 'not rated'} "
+                    f"({result.rated_cases} cases)"
+                )
+            return
+        metrics = evaluate_comparison(path)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print("Comparison scores use exact labeled phrases and approximate char/4 token counts.")

@@ -28,6 +28,9 @@ def test_synthetic_comparison_measures_same_labeled_task_and_budget():
 
 def test_comparison_rejects_missing_baseline_or_relay(tmp_path):
     path = tmp_path / "bad.json"
-    path.write_text(json.dumps({"outputs": {"relay": {"text": "x"}}}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"task": "sample", "outputs": {"relay": {"text": "x"}}}),
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match="baseline and relay"):
         evaluate_comparison(path)

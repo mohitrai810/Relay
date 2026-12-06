@@ -41,6 +41,7 @@ python -m tools.evaluate_extraction
 python -m tools.evaluate_conflicts
 python -m tools.evaluate_handoff
 python -m tools.evaluate_comparison tests/fixtures/comparison_eval_synthetic.json
+python -m tools.prepare_study --template study/rollback.json --task "Implement rollback safety" --budget 4000
 ```
 
 The extraction evaluation uses a small manually labeled synthetic fixture. It
@@ -52,6 +53,17 @@ The comparison evaluator applies the same labeled requirements and budget to a
 conventional summary and Relay handoff. Its checked-in example is synthetic;
 it reports approximate character-based tokens, and continuation ratings must
 be entered from a blinded human evaluation.
+
+For a validation run, create a template outside the repository, add manually
+labeled required items, unsupported completion claims and evidence references,
+then add both baseline and Relay outputs. Create a blinded packet with
+`python -m tools.prepare_study --fixture study/rollback.json --output-dir study/review --seed 17`.
+Give reviewers only the generated `*_blind.json`; keep the separate answer key
+private until ratings are complete. Merge the ratings with
+`python -m tools.prepare_study --merge-ratings --packet study/review/rollback_blind.json --key study/review/rollback_answer_key.json --source-fixture study/rollback.json --output study/rollback_rated.json`.
+Run `python -m tools.evaluate_comparison study/cases` to aggregate all labeled
+case JSON files in a directory. Keep real conversations and study outputs out
+of Git.
 
 ## CLI
 

@@ -1,5 +1,6 @@
 {
   "description": "Synthetic example for the comparative handoff benchmark; not a product result.",
+  "task": "Implement rollback safety",
   "budget_tokens": 4000,
   "required_items": [
     {"id": "rollback-retention", "phrases": ["preserve the previous release"]},
