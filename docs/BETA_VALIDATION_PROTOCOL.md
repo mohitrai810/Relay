@@ -29,12 +29,16 @@ budget. This is an experiment, not a claim that Relay is already better.
    4,000-token content budget. Record the selected tokenizer or estimate mode.
 4. Generate a blinded packet with `tools.prepare_study`; give the reviewer only
    the blind packet. Keep its answer key separate until ratings are complete.
-5. Ask a reviewer unfamiliar with the source to rate A and B from 1 (poor) to
-   5 (excellent) for usefulness to a fresh session. The blind packet provides
-   fields for missing critical state, misleading completion claims, unclear
-   evidence, and redundant clarification questions; retain those notes when
-   ratings are merged back into the local fixture.
-6. Independently score decision/constraint recall, false completion claims,
+5. Give each blinded output to a fresh, isolated assistant session with the
+   same model, tools, task, and budget. Record the task outcome as completed,
+   partial, blocked, or failed, with a short evidence/failure note. Do not let
+   either session see the other output or source labels.
+6. Ask a reviewer unfamiliar with the source to rate A and B from 1 (poor) to
+   5 (excellent) for usefulness. The blind packet provides fields for missing
+   critical state, misleading completion claims, unclear evidence, and
+   redundant clarification questions; retain those notes when ratings are
+   merged back into the local fixture.
+7. Independently score decision/constraint recall, false completion claims,
    evidence validity, stale-state leakage, content token count and task
    continuation quality. Preserve per-case results; aggregate only after
    checking all labels.
@@ -74,7 +78,9 @@ python -m tools.prepare_study --merge-ratings `
 Run the comparison evaluator over the local beta directory after collecting
 multiple completed cases. It reports the sample count, paired recall delta,
 paired rating delta, and Relay rating wins/ties/losses alongside per-system
-metrics. A pair counts as rated only when the same case has both blind ratings;
+metrics. It also reports each system's task outcome counts and how often Relay
+alone, baseline alone, both, or neither completed the task. A pair counts as
+rated only when the same case has both blind ratings or both task outcomes;
 unrated cases are still included in content metrics. Keep the key and raw
 history separate from reviewer packets. Do not publish participant data in
 issues or pull requests.

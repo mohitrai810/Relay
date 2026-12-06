@@ -28,8 +28,18 @@ def create_template(path: Path, *, task: str, budget_tokens: int) -> None:
         "unsupported_claims": [],
         "evidence_references": {},
         "outputs": {
-            "baseline": {"text": "", "continuation_rating": None},
-            "relay": {"text": "", "continuation_rating": None},
+            "baseline": {
+                "text": "",
+                "continuation_rating": None,
+                "task_outcome": None,
+                "task_outcome_notes": "",
+            },
+            "relay": {
+                "text": "",
+                "continuation_rating": None,
+                "task_outcome": None,
+                "task_outcome_notes": "",
+            },
         },
     }
     _write_new_json(path, payload)
@@ -54,6 +64,8 @@ def prepare_blind_packet(fixture: Path, output_dir: Path, *, seed: int | None = 
         blind_outputs[label] = {
             "text": source["text"],
             "continuation_rating": None,
+            "task_outcome": None,
+            "task_outcome_notes": "",
             "review_notes": {field: "" for field in REVIEW_NOTE_FIELDS},
         }
         key_outputs[label] = system
@@ -62,9 +74,11 @@ def prepare_blind_packet(fixture: Path, output_dir: Path, *, seed: int | None = 
         "task": payload.get("task", ""),
         "budget_tokens": payload["budget_tokens"],
         "review_instructions": (
-            "Review both outputs without guessing their source. Rate fresh-session usefulness "
-            "from 1 (poor) to 5 (excellent), then note any missing critical state, misleading "
-            "completion claims, unclear evidence, or redundant clarification questions."
+            "Keep the A/B mapping hidden. For a task run, give each output to a fresh session "
+            "with the same task, model, tools, and budget; record its outcome as completed, "
+            "partial, blocked, or failed and briefly note evidence or failure. Then rate each "
+            "handoff's usefulness from 1 (poor) to 5 (excellent) and note missing critical state, "
+            "misleading completion claims, unclear evidence, or redundant clarification questions."
         ),
         "outputs": blind_outputs,
     }
@@ -98,6 +112,14 @@ def merge_blind_ratings(
         label: packet.get("outputs", {}).get(label, {}).get("review_notes", {})
         for label in ("A", "B")
     }
+    task_outcomes = {
+        label: packet.get("outputs", {}).get(label, {}).get("task_outcome")
+        for label in ("A", "B")
+    }
+    outcome_notes = {
+        label: packet.get("outputs", {}).get(label, {}).get("task_outcome_notes", "")
+        for label in ("A", "B")
+    }
     if not isinstance(mapping, dict) or set(mapping) != {"A", "B"}:
         raise ValueError("Answer key must map labels A and B to the two systems.")
     if any(
@@ -112,9 +134,19 @@ def merge_blind_ratings(
             not isinstance(notes.get(field, ""), str) for field in REVIEW_NOTE_FIELDS
         ):
             raise ValueError(f"Output {label} review_notes fields must be text.")
+    if any(
+        outcome is not None
+        and (not isinstance(outcome, str) or outcome not in {"completed", "partial", "blocked", "failed"})
+        for outcome in task_outcomes.values()
+    ):
+        raise ValueError("Task outcomes must be completed, partial, blocked, failed, or blank.")
+    if any(not isinstance(notes, str) for notes in outcome_notes.values()):
+        raise ValueError("Task outcome notes must be text.")
     result = json.loads(json.dumps(fixture))
     for label, system in mapping.items():
         result["outputs"][system]["continuation_rating"] = ratings[label]
+        result["outputs"][system]["task_outcome"] = task_outcomes[label]
+        result["outputs"][system]["task_outcome_notes"] = outcome_notes[label]
         result["outputs"][system]["review_notes"] = {
             field: review_notes[label].get(field, "") for field in REVIEW_NOTE_FIELDS
         }

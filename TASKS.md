@@ -177,6 +177,10 @@ early CLI foundation, not a validated continuity product.
 - The beta comparison evaluator reports paired decision-recall and reviewer-
   rating deltas, plus Relay's win/tie/loss counts, alongside per-system metrics.
   It counts a rating pair only when both blind outputs for a case are rated.
+- Blinded beta packets can record task outcomes from fresh assistant runs
+  (`completed`, `partial`, `blocked`, or `failed`) with short evidence/failure
+  notes. Batch results report per-system outcome counts and paired completion
+  advantages; neither metric substitutes for participant execution or review.
 - `docs/BETA_VALIDATION_PROTOCOL.md` documents private-data rules, the
   participant workflow, paired 4,000-token comparisons, proposed success
   measures, and commands for the existing blinded-study tooling. It prepares

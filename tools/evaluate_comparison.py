@@ -13,6 +13,7 @@ LABELED_EVIDENCE = re.compile(
     r"^\s*(?:implementation|validation) evidence:\s*(.*?)\s*$", re.IGNORECASE
 )
 MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>])")
+TASK_OUTCOMES = {"completed", "partial", "blocked", "failed"}
 
 
 def _emitted_evidence_references(text: str) -> tuple[str, ...]:
@@ -37,6 +38,7 @@ class OutputMetrics:
     estimated_tokens: int
     budget_tokens: int
     continuation_rating: int | None
+    task_outcome: str | None
 
     @property
     def decision_recall(self) -> float:
@@ -71,6 +73,7 @@ class BatchMetrics:
     within_budget_cases: int
     rated_cases: int
     mean_continuation_rating: float | None
+    task_outcomes: dict[str, int]
 
     @property
     def unsupported_claim_rate(self) -> float:
@@ -90,6 +93,11 @@ class PairedBatchMetrics:
     relay_rating_wins: int
     rating_ties: int
     relay_rating_losses: int
+    outcome_pairs: int
+    relay_completed_advantages: int
+    baseline_completed_advantages: int
+    both_completed: int
+    neither_completed: int
 
 
 def _validate_phrases(items: object, label: str) -> list[dict]:
@@ -139,6 +147,16 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
         not isinstance(rating, int) or isinstance(rating, bool) or rating < 1 or rating > 5
     ):
         raise ValueError("continuation_rating must be an integer from 1 to 5 or null.")
+    task_outcome = output.get("task_outcome")
+    if task_outcome is not None and (
+        not isinstance(task_outcome, str) or task_outcome not in TASK_OUTCOMES
+    ):
+        raise ValueError(
+            "task_outcome must be completed, partial, blocked, failed, or null."
+        )
+    outcome_notes = output.get("task_outcome_notes", "")
+    if not isinstance(outcome_notes, str):
+        raise ValueError("task_outcome_notes must be text.")
 
     # Deliberately approximate until the study selects a target tokenizer.
     estimated_tokens = math.ceil(len(text) / 4)
@@ -152,6 +170,7 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
         estimated_tokens=estimated_tokens,
         budget_tokens=budget,
         continuation_rating=rating,
+        task_outcome=task_outcome,
     )
 
 
@@ -201,6 +220,10 @@ def evaluate_batch(directory: Path) -> dict[str, BatchMetrics | PairedBatchMetri
             within_budget_cases=sum(item.within_budget for item in cases),
             rated_cases=len(rated),
             mean_continuation_rating=sum(rated) / len(rated) if rated else None,
+            task_outcomes={
+                outcome: sum(item.task_outcome == outcome for item in cases)
+                for outcome in sorted(TASK_OUTCOMES)
+            },
         )
     rated_pairs = [
         (baseline.continuation_rating, relay.continuation_rating)
@@ -209,6 +232,11 @@ def evaluate_batch(directory: Path) -> dict[str, BatchMetrics | PairedBatchMetri
         and relay.continuation_rating is not None
     ]
     rating_deltas = [relay - baseline for baseline, relay in rated_pairs]
+    outcome_pairs = [
+        (baseline.task_outcome, relay.task_outcome)
+        for baseline, relay in paired
+        if baseline.task_outcome is not None and relay.task_outcome is not None
+    ]
     summaries["paired"] = PairedBatchMetrics(
         cases=len(paired),
         mean_decision_recall_delta=sum(
@@ -220,6 +248,22 @@ def evaluate_batch(directory: Path) -> dict[str, BatchMetrics | PairedBatchMetri
         relay_rating_wins=sum(delta > 0 for delta in rating_deltas),
         rating_ties=sum(delta == 0 for delta in rating_deltas),
         relay_rating_losses=sum(delta < 0 for delta in rating_deltas),
+        outcome_pairs=len(outcome_pairs),
+        relay_completed_advantages=sum(
+            relay == "completed" and baseline != "completed"
+            for baseline, relay in outcome_pairs
+        ),
+        baseline_completed_advantages=sum(
+            baseline == "completed" and relay != "completed"
+            for baseline, relay in outcome_pairs
+        ),
+        both_completed=sum(
+            baseline == relay == "completed" for baseline, relay in outcome_pairs
+        ),
+        neither_completed=sum(
+            baseline != "completed" and relay != "completed"
+            for baseline, relay in outcome_pairs
+        ),
     )
     return summaries
 
@@ -257,6 +301,11 @@ def main() -> None:
                     f"{result.mean_continuation_rating if result.mean_continuation_rating is not None else 'not rated'} "
                     f"({result.rated_cases} cases)"
                 )
+                print(
+                    f"  task outcomes: completed={result.task_outcomes['completed']}, "
+                    f"partial={result.task_outcomes['partial']}, "
+                    f"blocked={result.task_outcomes['blocked']}, failed={result.task_outcomes['failed']}"
+                )
             paired = summaries["paired"]
             mean_rating = (
                 f"{paired.mean_rating_delta:+.2f}"
@@ -271,6 +320,12 @@ def main() -> None:
             print(
                 f"paired rating outcomes: Relay wins={paired.relay_rating_wins}, "
                 f"ties={paired.rating_ties}, losses={paired.relay_rating_losses}"
+            )
+            print(
+                f"paired task outcomes: complete pairs={paired.outcome_pairs}, "
+                f"Relay completed advantage={paired.relay_completed_advantages}, "
+                f"baseline completed advantage={paired.baseline_completed_advantages}, "
+                f"both completed={paired.both_completed}, neither completed={paired.neither_completed}"
             )
             return
         metrics = evaluate_comparison(path)
