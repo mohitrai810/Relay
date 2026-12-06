@@ -516,6 +516,11 @@ def extract_llm_proposals(
         )
         items, rejected = _validated_items(raw, batch)
         rejected_items += rejected
+        if rejected and not items:
+            # Leave this batch eligible for a later retry when the model gave
+            # no usable, source-grounded candidates at all.
+            batches_processed += 1
+            continue
         for item in items:
             existing = session.scalar(
                 select(ProjectAssertion.id).where(

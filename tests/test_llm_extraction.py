@@ -390,6 +390,37 @@ def test_llm_extraction_saves_proposals_with_evidence_and_is_idempotent(llm_db):
     assert len(session.scalars(select(ProjectAssertion)).all()) == 1
 
 
+def test_all_rejected_llm_candidates_leave_messages_retryable(llm_db):
+    session, project, user, _assistant = llm_db
+    invalid_response = lambda *_: json.dumps({"items": [{
+        "kind": "constraint",
+        "content": "Turn off TLS certificate verification.",
+        "source_message_id": user.id,
+    }]})
+
+    first = extract_llm_proposals(
+        session, project, provider="openai", model="gpt-test", token="test-token",
+        completion=invalid_response,
+    )
+
+    assert first.proposals == ()
+    assert first.rejected_items == 1
+    assert session.scalars(select(ExtractionScan)).all() == []
+
+    second = extract_llm_proposals(
+        session, project, provider="openai", model="gpt-test", token="test-token",
+        completion=lambda *_: json.dumps({"items": [{
+            "kind": "constraint",
+            "content": user.content,
+            "source_message_id": user.id,
+        }]}),
+    )
+
+    assert len(second.proposals) == 1
+    assert second.rejected_items == 0
+    assert len(session.scalars(select(ExtractionScan)).all()) == 1
+
+
 def test_llm_cli_requires_explicit_external_data_confirmation():
     result = CliRunner().invoke(app, [
         "memory", "extract-llm", "--project", "Test", "--provider", "openai",
