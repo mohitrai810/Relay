@@ -54,6 +54,12 @@ early CLI foundation, not a validated continuity product.
   a user-selected export locally, follows the active `current_node` branch,
   preserves provider IDs and parent links, omits non-text attachments with an
   explicit marker, and updates conversations idempotently by normalized hash.
+- `relay conversation import-chatgpt-transcript <path> --source-url <url>
+  --project <name-or-id>` imports a user-copied UTF-8 transcript from a
+  browser-rendered ChatGPT share page. It accepts visible `You said:` and
+  `ChatGPT said:` role separators, associates the share URL, and leaves absent
+  provider IDs and timestamps unknown. It does not execute page scripts or
+  retain the input file.
 - The `memory` commands store user-confirmed statements as accepted and
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the
@@ -124,9 +130,11 @@ early CLI foundation, not a validated continuity product.
 
 ## Next work
 
-1. Validate the ChatGPT adapter with an explicitly authorized public share page
-   whose HTML contains transcript content; the supplied link returned a
-   metadata-only shell, which Relay now reports without attempting a bypass.
+1. Validate the ChatGPT HTML adapter with a public share page whose server
+   response contains transcript content. The supplied page displays its
+   transcript in the laptop browser but direct retrieval returns a
+   metadata-only shell. The copied-transcript importer provides a local manual
+   path while Relay reports this fetch/parse limitation without a bypass.
 2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle;
    current tests verify the configuration path and strict verification offline.
 3. Expand extraction evaluation to a manually labeled real-project fixture

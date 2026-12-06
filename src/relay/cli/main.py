@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from relay.database import get_session_factory, initialize_database
 from relay.compiler import compile_handoff
 from relay.chatgpt_export import ChatGPTExportError, import_chatgpt_export
+from relay.chatgpt_transcript import ChatGPTTranscriptError, import_chatgpt_transcript
 from relay.fetcher import FetchError, fetch_shared_page
 from relay.models import (
     Conversation,
@@ -472,6 +473,31 @@ def import_chatgpt_json(
             raise typer.BadParameter(str(exc)) from exc
     typer.echo(
         f"ChatGPT export imported offline: {stats.created} new, {stats.updated} updated, "
+        f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
+    )
+
+
+@conversation_app.command("import-chatgpt-transcript")
+def import_chatgpt_transcript_text(
+    path: Path,
+    source_url: str = typer.Option(..., "--source-url", help="The ChatGPT share URL for provenance."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Import a UTF-8 text transcript copied from a rendered ChatGPT share page."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            stats = import_chatgpt_transcript(Path(path), source_url, session, target)
+            session.commit()
+        except ChatGPTTranscriptError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"ChatGPT transcript imported locally: {stats.created} new, {stats.updated} updated, "
         f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
     )
 
