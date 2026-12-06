@@ -9,6 +9,21 @@ import sys
 
 
 EVIDENCE_MARKER = re.compile(r"\[\[evidence:([^\]]+)\]\]", re.IGNORECASE)
+LABELED_EVIDENCE = re.compile(
+    r"^\s*(?:implementation|validation) evidence:\s*(.*?)\s*$", re.IGNORECASE
+)
+MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>])")
+
+
+def _emitted_evidence_references(text: str) -> tuple[str, ...]:
+    """Read explicit markers and the evidence labels emitted by Relay handoffs."""
+    references = EVIDENCE_MARKER.findall(text)
+    for line in text.splitlines():
+        match = LABELED_EVIDENCE.fullmatch(line)
+        if match:
+            reference = match.group(1).strip().rstrip(".")
+            references.append(MARKDOWN_ESCAPE.sub(r"\1", reference))
+    return tuple(dict.fromkeys(references))
 
 
 @dataclass(frozen=True)
@@ -106,7 +121,7 @@ def _evaluate_output(payload: dict, output: object) -> OutputMetrics:
         any(" ".join(phrase.casefold().split()) in normalized for phrase in item["phrases"])
         for item in unsupported
     )
-    emitted_refs = EVIDENCE_MARKER.findall(text)
+    emitted_refs = _emitted_evidence_references(text)
     evidence_valid = sum(references.get(ref, False) for ref in emitted_refs)
     rating = output.get("continuation_rating")
     if rating is not None and (

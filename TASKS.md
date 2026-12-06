@@ -119,7 +119,8 @@ early CLI foundation, not a validated continuity product.
 - `python -m tools.evaluate_comparison <fixture.json-or-directory>` compares a conventional
   summary and Relay handoff against the same labeled task and budget. It reports
   critical-item recall, unsupported completion claims, evidence-reference
-  validity, approximate budget use, and an optional human continuation rating;
+  validity from explicit markers and Relay's labeled implementation/validation
+  evidence, approximate budget use, and an optional human continuation rating;
   a directory aggregates multiple labeled cases.
   Its checked-in fixture is synthetic; real histories and participant ratings
   are still needed for phase validation.

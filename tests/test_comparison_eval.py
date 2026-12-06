@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.evaluate_comparison import evaluate_comparison
+from tools.evaluate_comparison import _emitted_evidence_references, evaluate_comparison
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "comparison_eval_synthetic.json"
@@ -34,3 +34,16 @@ def test_comparison_rejects_missing_baseline_or_relay(tmp_path):
     )
     with pytest.raises(ValueError, match="baseline and relay"):
         evaluate_comparison(path)
+
+
+def test_evidence_parser_reads_relay_handoff_labels_and_markers():
+    text = r"""Implementation evidence: src/relay/fetcher.py:24-38.
+Validation evidence: pytest -q tests/test\_fetcher\_tls\_integration.py (local test CA).
+Other source: [[evidence:README.md]]
+"""
+
+    assert _emitted_evidence_references(text) == (
+        "README.md",
+        "src/relay/fetcher.py:24-38",
+        "pytest -q tests/test_fetcher_tls_integration.py (local test CA)",
+    )
