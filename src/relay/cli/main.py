@@ -46,7 +46,8 @@ from relay.memory import (
     delete_assertion,
 )
 from relay.normalization import persist_normalized_conversation
-from relay.provider_parsers.chatgpt import ChatGPTParseError, parse_chatgpt_share_page
+from relay.provider_parsers.base import ProviderParseError
+from relay.provider_parsers.registry import get_adapter_for_url
 from relay.sources import detect_source_url
 
 app = typer.Typer(
@@ -106,6 +107,11 @@ def detect_source(url: str):
 
     typer.echo(f"Provider: {match.platform}")
     typer.echo(f"Host: {match.canonical_host}")
+    adapter = get_adapter_for_url(url)
+    if adapter is None:
+        typer.echo("Parser: unavailable; URL recognition does not mean transcript import is supported.")
+    else:
+        typer.echo(f"Parser: {adapter.parser_version}")
     typer.echo("Status: recognized; link availability has not been checked.")
 
 
@@ -177,7 +183,12 @@ def add_source(
             )
 
         for source in added:
-            typer.echo(f"Source saved: {source.id} ({source.platform}) {source.source_url}")
+            adapter = get_adapter_for_url(source.source_url)
+            parser_state = adapter.parser_version if adapter else "unavailable"
+            typer.echo(
+                f"Source saved: {source.id} ({source.platform}; parser {parser_state}) "
+                f"{source.source_url}"
+            )
         for source in already_saved:
             typer.echo(f"Source already saved: {source.id} ({source.platform}) {source.source_url}")
         typer.echo(
@@ -348,18 +359,21 @@ def parse_sources(
                 failures += 1
                 typer.echo(f"Source {source.id} has no fetched snapshot; run 'source fetch'.")
                 continue
-            if source.platform != "chatgpt":
+            adapter = get_adapter_for_url(source.source_url)
+            if adapter is None or adapter.platform != source.platform:
                 failures += 1
                 typer.echo(
-                    f"Parser unavailable for {source.platform} source {source.id}.",
+                    f"No verified parser is registered for {source.platform} "
+                    f"source {source.id}.",
                     err=True,
                 )
                 continue
             source_id = source.id
             try:
-                normalized = parse_chatgpt_share_page(snapshot.body)
+                normalized = adapter.parse(snapshot.body)
                 conversation, changed = persist_normalized_conversation(
-                    session, source, normalized, snapshot.content_hash
+                    session, source, normalized, snapshot.content_hash,
+                    parser_version=adapter.parser_version,
                 )
                 session.commit()
                 state = "imported" if changed else "already current"
@@ -367,7 +381,7 @@ def parse_sources(
                     f"Conversation {state}: {conversation.id} "
                     f"({len(normalized.messages)} messages, {source.platform})."
                 )
-            except ChatGPTParseError as exc:
+            except ProviderParseError as exc:
                 session.rollback()
                 failed_source = session.get(ConversationSource, source_id)
                 if failed_source is not None:
@@ -546,6 +560,9 @@ def show_conversation(
         source = session.get(ConversationSource, conversation.source_id)
         typer.echo(conversation.title or "Untitled conversation")
         typer.echo(f"Provider: {source.platform}")
+        typer.echo(
+            f"Parser version: {conversation.parser_version or 'not recorded (legacy import)'}"
+        )
         typer.echo(f"Source: {source.source_url}")
         typer.echo(f"Content hash: {conversation.content_hash}")
         messages = session.scalars(

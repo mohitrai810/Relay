@@ -49,6 +49,7 @@ def persist_normalized_conversation(
     source: ConversationSource,
     normalized: NormalizedConversation,
     content_hash: str,
+    parser_version: str | None = None,
 ) -> tuple[Conversation, bool]:
     """Persist a normalized snapshot, replacing old messages only on change.
 
@@ -61,7 +62,11 @@ def persist_normalized_conversation(
     conversation = session.scalar(
         select(Conversation).where(Conversation.source_id == source.id)
     )
-    if conversation is not None and conversation.content_hash == content_hash:
+    if (
+        conversation is not None
+        and conversation.content_hash == content_hash
+        and (parser_version is None or conversation.parser_version == parser_version)
+    ):
         source.status = "parsed"
         return conversation, False
 
@@ -85,6 +90,8 @@ def persist_normalized_conversation(
 
     conversation.title = normalized.title
     conversation.content_hash = content_hash
+    if parser_version is not None:
+        conversation.parser_version = parser_version
     conversation.imported_at = datetime.now(timezone.utc)
     for item in sorted(normalized.messages, key=lambda message: message.sequence):
         session.add(

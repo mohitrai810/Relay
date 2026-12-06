@@ -35,6 +35,7 @@ def initialize_database():
     Base.metadata.create_all(engine)
     _ensure_assertion_state_columns(engine)
     _ensure_repository_evidence_line_columns(engine)
+    _ensure_conversation_parser_version_column(engine)
     engine.dispose()
 
 
@@ -67,3 +68,13 @@ def _ensure_repository_evidence_line_columns(engine):
                 connection.execute(
                     text(f"ALTER TABLE repository_file_evidence ADD COLUMN {name} {definition}")
                 )
+
+
+def _ensure_conversation_parser_version_column(engine):
+    """Track which parser produced provider-imported normalized records."""
+    columns = {column["name"] for column in inspect(engine).get_columns("conversations")}
+    if "parser_version" not in columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE conversations ADD COLUMN parser_version VARCHAR(64)")
+            )

@@ -329,6 +329,19 @@ def test_source_import_fetches_and_parses_in_one_command(tmp_path, monkeypatch):
     assert "Migrato rollback discussion" in runner.invoke(
         app, ["conversation", "list", "--project", "One-step import"]
     ).output
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        conversation = session.scalar(select(Conversation))
+        assert conversation.parser_version == "chatgpt-share-html-v1"
+        message_count = session.scalar(select(func.count()).select_from(ConversationMessage))
+
+    repeated = runner.invoke(app, ["source", "import", "--project", "One-step import"])
+    assert repeated.exit_code == 0, repeated.output
+    assert "already current" in repeated.output
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(Conversation)) == 1
+        assert session.scalar(select(func.count()).select_from(ConversationMessage)) == message_count
 
 
 def test_conversation_search_is_project_scoped_and_requires_all_terms(tmp_path, monkeypatch):

@@ -4,9 +4,10 @@ from html.parser import HTMLParser
 import re
 
 from relay.normalization import NormalizedConversation, NormalizedMessage
+from relay.provider_parsers.base import ProviderParseError
 
 
-class ChatGPTParseError(ValueError):
+class ChatGPTParseError(ProviderParseError):
     """The saved page did not contain recognizable ChatGPT message nodes."""
 
 

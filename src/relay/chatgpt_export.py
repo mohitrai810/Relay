@@ -14,6 +14,7 @@ from relay.models import Conversation, ConversationSource, Project
 from relay.normalization import NormalizedConversation, NormalizedMessage, persist_normalized_conversation
 
 
+PARSER_VERSION = "chatgpt-export-json-v1"
 MAX_EXPORT_BYTES = 100 * 1024 * 1024
 MAX_CONVERSATIONS = 5000
 MAX_MESSAGES_PER_CONVERSATION = 25_000
@@ -246,7 +247,8 @@ def import_chatgpt_export(
             select(Conversation).where(Conversation.source_id == source.id)
         )
         _conversation, changed = persist_normalized_conversation(
-            session, source, parsed.normalized, parsed.content_hash
+            session, source, parsed.normalized, parsed.content_hash,
+            parser_version=PARSER_VERSION,
         )
         if changed:
             imported_messages += len(parsed.normalized.messages)

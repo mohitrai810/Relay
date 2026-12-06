@@ -13,6 +13,12 @@ during development but contained only metadata, so direct live transcript
 compatibility remains unverified.
 Claude and Gemini URL detection exists, but parsing those providers is not
 implemented.
+Provider parsers use a common local interface and registry. Only the ChatGPT
+server-rendered adapter is registered; the others remain unsupported until
+their page formats are verified. Normalized provider imports record a parser
+version, and a parser version change triggers reprocessing even when the source
+HTML hash is unchanged. JSON export and copied-transcript imports also record
+their normalizer version.
 
 If a fetched ChatGPT page has no transcript markup, `source parse` reports that
 the HTML may be a metadata-only or client-rendered response and marks the
