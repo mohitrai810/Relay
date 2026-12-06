@@ -58,6 +58,7 @@ relay source delete <source-id> --project Migrato
 relay project delete Migrato
 relay source fetch --project Migrato
 relay source parse --project Migrato
+relay source import --project Migrato
 relay conversation import-chatgpt-json C:\path\to\conversations.json --project Migrato
 relay conversation list --project Migrato
 relay conversation show <conversation-id> --project Migrato
@@ -78,6 +79,11 @@ local Relay database. Parsing is a separate step, currently supported only for
 ChatGPT pages matching the marker format described above. Use fetch only with
 links you are authorized to access. Unsupported redirects and non-HTML
 responses are refused.
+
+`source import` runs the fetch and parse steps in order for the project's
+saved links. If any fetch fails, it stops before parsing so older snapshots
+cannot be mistaken for newly imported content. Review the source statuses and
+retry after resolving access or network issues.
 
 Deleting a source prompts before removing its local snapshot and parsed
 transcript, along with memory items whose evidence points to that transcript.

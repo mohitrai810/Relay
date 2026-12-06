@@ -11,6 +11,7 @@ from relay.cli.main import app
 from relay.database import get_session_factory, initialize_database
 from relay.fetcher import (
     FetchError,
+    FetchedPage,
     _create_ssl_context,
     _resolve_public_addresses,
     fetch_shared_page,
@@ -261,3 +262,27 @@ def test_source_fetch_failure_is_persisted_for_review(tmp_path, monkeypatch):
     listed = runner.invoke(app, ["source", "list", "--project", "Fetch failure"])
     assert listed.exit_code == 0, listed.output
     assert "[fetch_failed]" in listed.output
+
+
+def test_source_import_fetches_and_parses_in_one_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    fixture = Path(__file__).parent / "fixtures" / "chatgpt_share_synthetic.html"
+    body = fixture.read_bytes()
+    assert runner.invoke(app, ["project", "create", "One-step import"]).exit_code == 0
+    assert runner.invoke(
+        app,
+        ["source", "add", "https://chatgpt.com/share/one-step", "--project", "One-step import"],
+    ).exit_code == 0
+    monkeypatch.setattr(
+        "relay.cli.main.fetch_shared_page",
+        lambda _url: FetchedPage(status_code=200, content_type="text/html", body=body),
+    )
+
+    imported = runner.invoke(app, ["source", "import", "--project", "One-step import"])
+    assert imported.exit_code == 0, imported.output
+    assert "Fetched" in imported.output
+    assert "Conversation imported:" in imported.output
+    assert "Migrato rollback discussion" in runner.invoke(
+        app, ["conversation", "list", "--project", "One-step import"]
+    ).output

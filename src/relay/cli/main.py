@@ -362,6 +362,22 @@ def parse_sources(
         raise typer.Exit(code=1)
 
 
+@source_app.command("import")
+def import_sources(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Fetch saved links, then parse their current snapshots into conversations."""
+    try:
+        fetch_sources(project)
+    except typer.Exit as exc:
+        typer.echo(
+            "Import stopped after fetch failures; review source statuses and retry.",
+            err=True,
+        )
+        raise typer.Exit(code=exc.exit_code or 1) from exc
+    parse_sources(project)
+
+
 @conversation_app.command("list")
 def list_conversations(
     project: str = typer.Option(..., "--project", help="Project name or ID."),
