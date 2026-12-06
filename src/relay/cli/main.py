@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 
 import typer
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from relay.database import get_session_factory, initialize_database
@@ -190,7 +190,68 @@ def list_sources(
             typer.echo(f"No sources saved for {target.name}.")
             return
         for source in sources:
-            typer.echo(f"{source.platform}  {source.source_url}  [{source.status}]")
+            typer.echo(
+                f"{source.platform}  {source.source_url}  [{source.status}]  "
+                f"ID: {source.id}"
+            )
+
+
+def _delete_source_data(session, source: ConversationSource) -> None:
+    """Delete a source and all locally derived transcript and memory data."""
+    conversation_ids = session.scalars(
+        select(Conversation.id).where(Conversation.source_id == source.id)
+    ).all()
+    message_ids = session.scalars(
+        select(ConversationMessage.id).where(
+            ConversationMessage.conversation_id.in_(conversation_ids)
+        )
+    ).all() if conversation_ids else []
+    assertion_ids = session.scalars(
+        select(ProjectAssertion.id).where(
+            ProjectAssertion.evidence_message_id.in_(message_ids)
+        )
+    ).all() if message_ids else []
+    if assertion_ids:
+        session.execute(delete(AssertionSupersession).where(
+            (AssertionSupersession.old_assertion_id.in_(assertion_ids))
+            | (AssertionSupersession.replacement_assertion_id.in_(assertion_ids))
+        ))
+        session.execute(delete(ProjectAssertion).where(ProjectAssertion.id.in_(assertion_ids)))
+    if message_ids:
+        session.execute(delete(ConversationMessage).where(ConversationMessage.id.in_(message_ids)))
+    if conversation_ids:
+        session.execute(delete(Conversation).where(Conversation.id.in_(conversation_ids)))
+    session.execute(delete(SourceSnapshot).where(SourceSnapshot.source_id == source.id))
+    session.delete(source)
+
+
+@source_app.command("delete")
+def delete_source(
+    source_id: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm deletion without a prompt."),
+):
+    """Delete a saved source, its snapshot, transcript, and transcript-derived memory."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        source = session.scalar(select(ConversationSource).where(
+            ConversationSource.id == source_id,
+            ConversationSource.project_id == target.id,
+        ))
+        if source is None:
+            raise typer.BadParameter(f"No source '{source_id}' in project '{target.name}'.")
+        if not yes:
+            typer.confirm(
+                f"Delete source {source.id} and its local snapshot, transcript, and derived memory?",
+                abort=True,
+            )
+        _delete_source_data(session, source)
+        session.commit()
+    typer.echo(f"Source deleted: {source_id}")
 
 
 @source_app.command("fetch")
@@ -778,6 +839,59 @@ def list_projects():
 
         for project in projects:
             typer.echo(f"{project.name}  [{project.id}]")
+
+
+@project_app.command("delete")
+def delete_project(
+    project: str,
+    yes: bool = typer.Option(False, "--yes", help="Confirm deletion without a prompt."),
+):
+    """Delete a project and all sources, transcripts, memory, and repo evidence."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        if not yes:
+            typer.confirm(
+                f"Delete project '{target.name}' and all its local data?", abort=True
+            )
+        assertion_ids = session.scalars(
+            select(ProjectAssertion.id).where(ProjectAssertion.project_id == target.id)
+        ).all()
+        if assertion_ids:
+            session.execute(delete(AssertionSupersession).where(
+                (AssertionSupersession.old_assertion_id.in_(assertion_ids))
+                | (AssertionSupersession.replacement_assertion_id.in_(assertion_ids))
+            ))
+            session.execute(delete(ProjectAssertion).where(
+                ProjectAssertion.id.in_(assertion_ids)
+            ))
+        snapshot_ids = session.scalars(
+            select(RepositorySnapshot.id).where(RepositorySnapshot.project_id == target.id)
+        ).all()
+        if snapshot_ids:
+            session.execute(delete(RepositoryFileEvidence).where(
+                RepositoryFileEvidence.repository_snapshot_id.in_(snapshot_ids)
+            ))
+            session.execute(delete(RepositorySnapshot).where(
+                RepositorySnapshot.id.in_(snapshot_ids)
+            ))
+        source_ids = session.scalars(
+            select(ConversationSource.id).where(ConversationSource.project_id == target.id)
+        ).all()
+        for source_id in source_ids:
+            source = session.get(ConversationSource, source_id)
+            if source is not None:
+                _delete_source_data(session, source)
+        session.execute(delete(RepositoryFileEvidence).where(
+            RepositoryFileEvidence.project_id == target.id
+        ))
+        name = target.name
+        session.delete(target)
+        session.commit()
+    typer.echo(f"Project deleted: {name}")
 
 
 if __name__ == "__main__":
