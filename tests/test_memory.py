@@ -11,6 +11,7 @@ from relay.memory import (
     find_conflict_candidates,
     review_assertion,
     supersede_assertion,
+    update_assertion_state,
 )
 from relay.models import (
     AssertionSupersession,
@@ -97,6 +98,43 @@ def test_non_user_memory_requires_evidence(memory_db):
             content="A claim without a citation",
             origin="conversation",
         )
+
+
+def test_acceptance_does_not_imply_implementation_or_validation(memory_db):
+    session, project, _message = memory_db
+    item = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Keep the previous release available.",
+        origin="user",
+    )
+
+    assert item.status == "accepted"
+    assert item.implementation_state == "unknown"
+    assert item.validation_state == "not_run"
+
+    with pytest.raises(ValueError, match="requires --implementation-ref"):
+        update_assertion_state(
+            session, project, item.id, implementation_state="implemented"
+        )
+    with pytest.raises(ValueError, match="requires --validation-ref"):
+        update_assertion_state(session, project, item.id, validation_state="passed")
+
+    updated = update_assertion_state(
+        session,
+        project,
+        item.id,
+        implementation_state="implemented",
+        validation_state="passed",
+        implementation_ref="src/rollback.py",
+        validation_ref="pytest run 2026-12-06",
+    )
+    assert updated.status == "accepted"
+    assert updated.implementation_state == "implemented"
+    assert updated.validation_state == "passed"
+    assert updated.implementation_ref == "src/rollback.py"
+    assert updated.validation_ref == "pytest run 2026-12-06"
 
 
 def test_evidence_message_must_belong_to_the_same_project(memory_db):
@@ -333,6 +371,41 @@ def test_memory_cli_add_list_and_review(tmp_path, monkeypatch):
     )
     assert superseded.exit_code == 0, superseded.output
     assert "history retained" in superseded.output
+
+
+def test_memory_state_cli_requires_evidence_and_keeps_review_status_separate(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "State CLI"]).exit_code == 0
+    added = runner.invoke(
+        app,
+        ["memory", "add", "--project", "State CLI", "--kind", "decision", "--text", "Keep rollback available."],
+    )
+    assert added.exit_code == 0, added.output
+    assertion_id = added.output.split("Memory item saved: ", 1)[1].splitlines()[0]
+
+    missing_evidence = runner.invoke(
+        app,
+        ["memory", "state", assertion_id, "--project", "State CLI", "--validation-state", "passed"],
+    )
+    assert missing_evidence.exit_code != 0
+    assert "requires --validation-ref" in missing_evidence.output
+
+    updated = runner.invoke(
+        app,
+        [
+            "memory", "state", assertion_id, "--project", "State CLI",
+            "--implementation-state", "implemented", "--implementation-ref", "src/rollback.py",
+            "--validation-state", "passed", "--validation-ref", "test run 42",
+        ],
+    )
+    assert updated.exit_code == 0, updated.output
+    assert "review=accepted" in updated.output
+    assert "implementation=implemented" in updated.output
+    assert "validation=passed" in updated.output
+    listed = runner.invoke(app, ["memory", "list", "--project", "State CLI"])
+    assert "Implementation: implemented; validation: passed" in listed.output
+    assert "Validation evidence: test run 42" in listed.output
 
 
 def test_conflicts_cli_reports_possible_conflict_without_resolving_it(tmp_path, monkeypatch):

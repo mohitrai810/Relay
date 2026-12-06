@@ -1,0 +1,14 @@
+{
+  "description": "Synthetic labeled project memory for handoff-coverage regression checks; not a product benchmark.",
+  "task": "Implement rollback safety",
+  "budget": 4000,
+  "items": [
+    {"kind": "constraint", "content": "Never disable TLS certificate verification.", "status": "accepted", "include": true},
+    {"kind": "decision", "content": "We decided to preserve the previous release.", "status": "accepted", "include": true},
+    {"kind": "failure", "content": "The rollback failed because the backup was missing.", "status": "accepted", "include": true},
+    {"kind": "fact", "content": "The dashboard palette is blue.", "status": "accepted", "include": false},
+    {"kind": "task", "content": "Next step: add a rollback health check.", "status": "proposed", "include": false},
+    {"kind": "decision", "content": "Use release 1 during rollback.", "status": "superseded", "replacement": "Use release 2 during rollback.", "include": false},
+    {"kind": "decision", "content": "Use release 2 during rollback.", "status": "accepted", "include": true}
+  ]
+}

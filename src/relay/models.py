@@ -154,6 +154,14 @@ class ProjectAssertion(Base):
             name="ck_assertion_origin",
         ),
         CheckConstraint(
+            "implementation_state IN ('not_started', 'in_progress', 'claimed', 'artifact_found', 'implemented', 'unknown')",
+            name="ck_assertion_implementation_state",
+        ),
+        CheckConstraint(
+            "validation_state IN ('not_run', 'passed', 'failed', 'inconclusive')",
+            name="ck_assertion_validation_state",
+        ),
+        CheckConstraint(
             "status != 'accepted' OR user_confirmed = 1",
             name="ck_accepted_requires_confirmation",
         ),
@@ -173,6 +181,14 @@ class ProjectAssertion(Base):
         String(36), ForeignKey("conversation_messages.id", ondelete="SET NULL")
     )
     evidence_ref: Mapped[str | None] = mapped_column(String(2048))
+    implementation_state: Mapped[str] = mapped_column(
+        String(24), default="unknown", nullable=False
+    )
+    validation_state: Mapped[str] = mapped_column(
+        String(24), default="not_run", nullable=False
+    )
+    implementation_ref: Mapped[str | None] = mapped_column(String(2048))
+    validation_ref: Mapped[str | None] = mapped_column(String(2048))
     user_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False

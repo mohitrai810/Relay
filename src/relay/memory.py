@@ -23,15 +23,33 @@ ASSERTION_KINDS = frozenset(
 )
 ASSERTION_ORIGINS = frozenset({"user", "conversation", "repository", "test"})
 REVIEW_STATES = frozenset({"accepted", "rejected"})
+IMPLEMENTATION_STATES = frozenset(
+    {"not_started", "in_progress", "claimed", "artifact_found", "implemented", "unknown"}
+)
+VALIDATION_STATES = frozenset({"not_run", "passed", "failed", "inconclusive"})
 
 _EXTRACTION_RULES = (
     ("decision", re.compile(r"\b(?:we decided|decision:|agreed to|we will use|we'll use|let's use)\b", re.I)),
-    ("constraint", re.compile(r"\b(?:must|must not|never|do not|don't|cannot|can't|required|requires|only if|always)\b", re.I)),
-    ("task", re.compile(r"\b(?:todo:|next step:|action item:|need to|needs to|should implement)\b", re.I)),
-    ("failure", re.compile(r"\b(?:failed because|failure:|error:|does not work|didn't work|doesn't work|blocked by)\b", re.I)),
+    ("constraint", re.compile(
+        r"\b(?:must|must not|never|do not|don't|cannot|can't|required|requires|only if|always)\b"
+        r"|\b(?:keep|preserve)\b.{0,120}\b(?:enabled|disabled|available|intact|in place|verified|secure)\b",
+        re.I,
+    )),
+    ("task", re.compile(r"(?:\b(?:todo|next step|action item):|\b(?:need to|needs to|should implement)\b)", re.I)),
+    ("failure", re.compile(r"\b(?:failed because|failure|error)(?::|\b)|\b(?:does not work|didn't work|doesn't work|blocked by)\b", re.I)),
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _WORD = re.compile(r"[a-z0-9]+")
+_META_TRIGGER_MENTION = re.compile(
+    r"\b(?:prints?|mentions?|contains?|shows?)\b.{0,100}\b(?:phrase|label|example|literal)\b",
+    re.I,
+)
+_EXPLICIT_STATEMENT_LEAD = re.compile(
+    r"^(?:\b(?:we decided|decision:|agreed to|we will use|we'll use|let's use|"
+    r"must|must not|never|do not|don't|cannot|can't|required|requires|only if|always|"
+    r"need to|needs to|should implement)\b|\b(?:todo|next step|action item):)",
+    re.I,
+)
 _CONFLICT_STOP_WORDS = frozenset(
     {"a", "an", "and", "are", "be", "been", "being", "but", "for", "from", "in", "is", "it", "of", "on", "or", "the", "this", "to", "with", "must", "should", "shall", "will", "can", "could", "remain", "stay"}
 )
@@ -147,6 +165,56 @@ def review_assertion(
     return assertion
 
 
+def update_assertion_state(
+    session: Session,
+    project: Project,
+    assertion_id: str,
+    *,
+    implementation_state: str | None = None,
+    validation_state: str | None = None,
+    implementation_ref: str | None = None,
+    validation_ref: str | None = None,
+) -> ProjectAssertion:
+    """Update implementation/validation evidence independently of review status."""
+    if all(
+        value is None
+        for value in (implementation_state, validation_state, implementation_ref, validation_ref)
+    ):
+        raise ValueError("Specify at least one state or evidence reference to update.")
+    if implementation_state is not None and implementation_state not in IMPLEMENTATION_STATES:
+        raise ValueError(f"implementation state must be one of: {', '.join(sorted(IMPLEMENTATION_STATES))}.")
+    if validation_state is not None and validation_state not in VALIDATION_STATES:
+        raise ValueError(f"validation state must be one of: {', '.join(sorted(VALIDATION_STATES))}.")
+    for label, value in (("Implementation", implementation_ref), ("Validation", validation_ref)):
+        if value is not None and (not value.strip() or len(value) > 2048):
+            raise ValueError(f"{label} evidence reference must be 1 to 2048 characters.")
+
+    item = session.scalar(
+        select(ProjectAssertion).where(
+            ProjectAssertion.id == assertion_id,
+            ProjectAssertion.project_id == project.id,
+        )
+    )
+    if item is None:
+        raise ValueError("Memory item was not found in this project.")
+
+    next_implementation = implementation_state or item.implementation_state
+    next_validation = validation_state or item.validation_state
+    next_implementation_ref = implementation_ref.strip() if implementation_ref else item.implementation_ref
+    next_validation_ref = validation_ref.strip() if validation_ref else item.validation_ref
+    if next_implementation in {"artifact_found", "implemented"} and not next_implementation_ref:
+        raise ValueError(f"Implementation state '{next_implementation}' requires --implementation-ref evidence.")
+    if next_validation in {"passed", "failed"} and not next_validation_ref:
+        raise ValueError(f"Validation state '{next_validation}' requires --validation-ref evidence.")
+
+    item.implementation_state = next_implementation
+    item.validation_state = next_validation
+    item.implementation_ref = next_implementation_ref
+    item.validation_ref = next_validation_ref
+    session.flush()
+    return item
+
+
 def supersede_assertion(
     session: Session,
     project: Project,
@@ -238,6 +306,11 @@ def extract_proposals(session: Session, project: Project) -> tuple[ProjectAssert
         for sentence in _SENTENCE_SPLIT.split(message.content):
             statement = " ".join(sentence.split()).strip(" \t\r\n-*•")
             if len(statement) < 12 or len(statement) > 4000:
+                continue
+            if (
+                _META_TRIGGER_MENTION.search(statement)
+                and not _EXPLICIT_STATEMENT_LEAD.search(statement)
+            ):
                 continue
             kind = next(
                 (candidate for candidate, pattern in _EXTRACTION_RULES if pattern.search(statement)),

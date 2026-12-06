@@ -26,6 +26,7 @@ from relay.memory import (
     find_conflict_candidates,
     extract_proposals,
     review_assertion,
+    update_assertion_state,
     supersede_assertion,
 )
 from relay.normalization import persist_normalized_conversation
@@ -266,6 +267,7 @@ def parse_sources(
                     err=True,
                 )
                 continue
+            source_id = source.id
             try:
                 normalized = parse_chatgpt_share_page(snapshot.body)
                 conversation, changed = persist_normalized_conversation(
@@ -279,6 +281,10 @@ def parse_sources(
                 )
             except ChatGPTParseError as exc:
                 session.rollback()
+                failed_source = session.get(ConversationSource, source_id)
+                if failed_source is not None:
+                    failed_source.status = "parse_failed"
+                    session.commit()
                 failures += 1
                 typer.echo(f"Could not parse source {source.id}: {exc}", err=True)
     if failures:
@@ -438,12 +444,19 @@ def list_memory(
         for item in assertions:
             typer.echo(f"{item.kind} [{item.status}] {item.content}")
             typer.echo(f"  ID: {item.id}; origin: {item.origin}; confirmed: {item.user_confirmed}")
+            typer.echo(
+                f"  Implementation: {item.implementation_state}; validation: {item.validation_state}"
+            )
             if item.evidence_message_id:
                 evidence_message = session.get(ConversationMessage, item.evidence_message_id)
                 speaker = f" ({evidence_message.role})" if evidence_message else ""
                 typer.echo(f"  Evidence message{speaker}: {item.evidence_message_id}")
             if item.evidence_ref:
                 typer.echo(f"  Evidence reference: {item.evidence_ref}")
+            if item.implementation_ref:
+                typer.echo(f"  Implementation evidence: {item.implementation_ref}")
+            if item.validation_ref:
+                typer.echo(f"  Validation evidence: {item.validation_ref}")
             supersession = session.get(AssertionSupersession, item.id)
             if supersession:
                 typer.echo(f"  Superseded by: {supersession.replacement_assertion_id}")
@@ -512,6 +525,52 @@ def review_memory(
             session.rollback()
             raise typer.BadParameter(str(exc)) from exc
         typer.echo(f"Memory item {item.id}: {item.status}; user review recorded.")
+
+
+@memory_app.command("state")
+def set_memory_state(
+    assertion_id: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    implementation_state: str | None = typer.Option(
+        None,
+        "--implementation-state",
+        help="not_started, in_progress, claimed, artifact_found, implemented, or unknown.",
+    ),
+    validation_state: str | None = typer.Option(
+        None, "--validation-state", help="not_run, passed, failed, or inconclusive."
+    ),
+    implementation_ref: str | None = typer.Option(
+        None, "--implementation-ref", help="Evidence reference for artifact/implementation state."
+    ),
+    validation_ref: str | None = typer.Option(
+        None, "--validation-ref", help="Test run, CI link, or other validation evidence."
+    ),
+):
+    """Set implementation and validation dimensions separately from review."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            item = update_assertion_state(
+                session,
+                target,
+                assertion_id,
+                implementation_state=implementation_state,
+                validation_state=validation_state,
+                implementation_ref=implementation_ref,
+                validation_ref=validation_ref,
+            )
+            session.commit()
+        except ValueError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(
+            f"Memory item {item.id}: review={item.status}; "
+            f"implementation={item.implementation_state}; validation={item.validation_state}."
+        )
 
 
 @memory_app.command("supersede")

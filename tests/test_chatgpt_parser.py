@@ -24,5 +24,17 @@ def test_parses_role_marked_messages_from_offline_fixture():
 
 
 def test_parser_fails_closed_when_role_markers_are_missing():
-    with pytest.raises(ChatGPTParseError, match="No server-rendered"):
+    with pytest.raises(ChatGPTParseError, match="No transcript markup"):
         parse_chatgpt_share_page(b"<html><body><p>Some page text</p></body></html>")
+
+
+def test_metadata_only_share_page_has_actionable_diagnostic():
+    page = b"""<html><head><meta property='og:title' content='Check out this chat'>
+    <meta property='og:site_name' content='ChatGPT'></head><body><a>Log in</a></body></html>"""
+
+    with pytest.raises(ChatGPTParseError) as error:
+        parse_chatgpt_share_page(page)
+
+    assert "page metadata" in str(error.value)
+    assert "does not execute page scripts" in str(error.value)
+    assert "local export JSON" in str(error.value)

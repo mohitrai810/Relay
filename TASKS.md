@@ -23,8 +23,10 @@ early CLI foundation, not a validated continuity product.
   source content hash changes.
 - `relay source parse --project <name-or-id>` parses ChatGPT HTML with explicit
   server-rendered role markers and persists the normalized conversation. It
-  refuses pages without those markers. The checked-in parser fixture is
-  synthetic and does not establish live-provider compatibility.
+  refuses pages without those markers, explains that metadata/client-rendered
+  shells cannot be imported, and records `parse_failed` for source review. The
+  checked-in parser fixture is synthetic and does not establish live-provider
+  compatibility.
 - `relay conversation list` and `relay conversation show <id>` let users review
   parsed messages, content hashes, source links and message IDs for evidence.
 - `relay conversation import-chatgpt-json <path> --project <name-or-id>` reads
@@ -35,6 +37,11 @@ early CLI foundation, not a validated continuity product.
   evidence-backed non-user items as proposals. `memory review` records an
   explicit accept/reject decision. Evidence messages are checked against the
   selected project.
+- Review status is separate from implementation and validation status.
+  `memory state` requires evidence references for artifact/implementation and
+  passed/failed validation states. Handoffs label the dimensions separately
+  and state that Relay does not independently verify evidence references.
+  Existing SQLite databases receive defaulted state columns on initialization.
 - `relay memory extract --project <name-or-id>` applies conservative phrase
   and question patterns to imported messages. It stores exact sentence text as
   evidence-linked proposals, deduplicates repeat runs, and never auto-accepts.
@@ -53,17 +60,30 @@ early CLI foundation, not a validated continuity product.
 - Handoffs include the latest repository snapshot, task-matched path names,
   and an explicit statement that inspection did not run tests. Missing repo
   evidence is labeled unknown.
+- `python -m tools.evaluate_extraction` reports precision and recall on a
+  manually labeled synthetic fixture. It catches a task-rule recall bug and
+  guards against metalinguistic false positives; it is not a real-project measure.
+- `python -m tools.evaluate_conflicts` evaluates the conflict heuristic against
+  synthetic labeled pairs; current fixture result is 3 TP, 0 FP, 0 FN. This
+  small fixture is not evidence of real-world conflict accuracy.
+- `python -m tools.evaluate_handoff` checks a synthetic 4,000-token task handoff
+  for required constraints, relevant failures, proposed/superseded exclusion,
+  false inclusions, and approximate size. The current fixture is not a user study.
 - README documents implemented features and important security boundaries.
 
 ## Next work
 
-1. Validate the ChatGPT adapter against an explicitly authorized share page;
-   existing fixtures are synthetic and the earlier URL returned only metadata.
-2. Evaluate extraction recall and false positives on a manually labeled fixture;
-   then consider a configured model-backed extractor that creates proposals only.
-3. Evaluate extraction and conflict heuristics on manually labeled data; improve
-   precision and recall before enabling any automatic model suggestions.
-4. Replace keyword ranking and rough size estimates with evaluated retrieval
+1. Validate the ChatGPT adapter with an explicitly authorized public share page
+   whose HTML contains transcript content; the supplied link returned a
+   metadata-only shell, which Relay now reports without attempting a bypass.
+2. Expand extraction evaluation to a manually labeled real-project fixture
+   and reduce false positives before enabling model suggestions.
+3. Run a beta with 5–10 developers; compare handoffs with conventional summaries
+   at equal budgets and measure decision recall, false-completion rate, and
+   continuation quality.
+4. Add a configured, schema-validated model extractor only after the fixture is
+   strong enough to measure; all model results must remain reviewable proposals.
+5. Replace keyword ranking and rough size estimates with evaluated retrieval
    and target-model tokenization when a supported tokenizer is selected.
 
 Never disable TLS verification or bypass authentication, private access

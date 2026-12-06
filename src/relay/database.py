@@ -1,5 +1,5 @@
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from relay.config import get_database_path
@@ -33,4 +33,22 @@ def initialize_database():
 
     engine = get_engine()
     Base.metadata.create_all(engine)
+    _ensure_assertion_state_columns(engine)
     engine.dispose()
+
+
+def _ensure_assertion_state_columns(engine):
+    """Add the state dimensions to databases created by earlier Relay builds."""
+    columns = {column["name"] for column in inspect(engine).get_columns("project_assertions")}
+    additions = {
+        "implementation_state": "VARCHAR(24) NOT NULL DEFAULT 'unknown'",
+        "validation_state": "VARCHAR(24) NOT NULL DEFAULT 'not_run'",
+        "implementation_ref": "VARCHAR(2048)",
+        "validation_ref": "VARCHAR(2048)",
+    }
+    with engine.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(
+                    text(f"ALTER TABLE project_assertions ADD COLUMN {name} {definition}")
+                )

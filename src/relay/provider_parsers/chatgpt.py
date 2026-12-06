@@ -136,8 +136,10 @@ def parse_chatgpt_share_page(body: bytes) -> NormalizedConversation:
         parser._finish_message()
     if not parser.messages:
         raise ChatGPTParseError(
-            "No server-rendered user/assistant message nodes were found. "
-            "The provider page may be client-rendered or its format may have changed."
+            "No transcript markup was present in the fetched HTML; the share response "
+            "may contain only page metadata or require client-side rendering. Relay "
+            "does not execute page scripts or bypass access controls. Use a public "
+            "share page that returns transcript HTML or import a local export JSON file."
         )
 
     title = (parser.og_title or " ".join(parser.document_title)).strip()
