@@ -4,12 +4,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 import typer
 from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from relay.database import get_session_factory, initialize_database
+from relay.config import get_data_dir
 from relay.compiler import compile_handoff
 from relay.chatgpt_export import ChatGPTExportError, import_chatgpt_export
 from relay.chatgpt_transcript import (
@@ -48,6 +50,7 @@ from relay.memory import (
     correct_assertion,
     delete_assertion,
 )
+from relay.extraction_eval import build_extraction_fixture, write_extraction_fixture
 from relay.normalization import persist_normalized_conversation
 from relay.provider_parsers.base import ProviderParseError
 from relay.provider_parsers.registry import get_adapter_for_url
@@ -769,6 +772,44 @@ def extract_memory(
         )
         for item in proposals:
             typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+
+
+@memory_app.command("prepare-eval")
+def prepare_memory_extraction_eval(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    output: Path | None = typer.Option(
+        None, "--output", help="Optional fixture path; defaults to Relay's local studies folder."
+    ),
+    include_assistant: bool = typer.Option(
+        False, "--include-assistant", help="Include assistant messages in this labeled dataset."
+    ),
+):
+    """Create a private blank labeling fixture from imported project messages."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            fixture = build_extraction_fixture(
+                session, target, include_assistant=include_assistant
+            )
+            if output is None:
+                slug = re.sub(
+                    r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", target.name).encode(
+                        "ascii", "ignore"
+                    ).decode("ascii").lower(),
+                ).strip("-") or "project"
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                output = get_data_dir() / "studies" / "extraction" / f"{slug}-{stamp}.json"
+            byte_count = write_extraction_fixture(fixture, output)
+        except (OSError, ValueError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"Private extraction labeling fixture created: {output}")
+    typer.echo(f"Messages: {len(fixture['items'])}; size: {byte_count} bytes.")
+    typer.echo("Label expected items in each message's 'expected' array, then score it with:")
+    typer.echo(f"  python -m tools.evaluate_extraction \"{output}\"")
 
 
 @memory_app.command("conflicts")

@@ -102,6 +102,10 @@ early CLI foundation, not a validated continuity product.
   `--include-assistant` opts into assistant replies as a separate proposal mode.
   Changed conversations clear stale scan records; a ruleset version change permits
   reprocessing.
+- `relay memory prepare-eval --project <name-or-id>` creates a private,
+  manually labeled extraction-evaluation fixture in Relay's local studies
+  directory. It omits source URLs, defaults to user messages, refuses to
+  overwrite an existing file, and remains outside Git by default.
 - `relay handoff` renders accepted constraints and decisions plus task-relevant
   accepted memory ranked by local BM25 relevance, with source citations.
   Proposed items are excluded, and the
@@ -171,7 +175,7 @@ early CLI foundation, not a validated continuity product.
    Offline TLS integration tests now verify a configured test CA, certificate
    chain and hostname; the laptop has no approved bundle configured, so the
    corporate-network check remains outstanding.
-3. Expand extraction evaluation to a manually labeled real-project fixture
+3. Use `relay memory prepare-eval` to create and label a real-project fixture,
    and reduce false positives before enabling model suggestions. A private
    labeled spot check of the imported share conversation (3 user messages)
    scored 1 TP, 0 FP, 0 FN for the user-reported SSL failure. This is one case,
