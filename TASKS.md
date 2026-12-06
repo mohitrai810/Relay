@@ -7,6 +7,9 @@ early CLI foundation, not a validated continuity product.
 ## Shipped in this workspace
 
 - Python package with a Typer CLI and SQLite-backed project create/list.
+- `relay project status <name-or-id>` summarizes source ingestion states,
+  imported conversations/messages, memory review states, and the latest local
+  repository snapshot/evidence count.
 - Initial HTTPS share-link recognition for selected ChatGPT, Claude, and
   Gemini host and `/share/` patterns.
 - `relay source detect <url>` reports recognition without claiming the link is

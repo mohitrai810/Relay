@@ -930,6 +930,79 @@ def list_projects():
             typer.echo(f"{project.name}  [{project.id}]")
 
 
+@project_app.command("status")
+def project_status(project: str):
+    """Summarize saved sources, conversations, memory review, and repository evidence."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+
+        source_rows = session.execute(
+            select(ConversationSource.status, func.count())
+            .where(ConversationSource.project_id == target.id)
+            .group_by(ConversationSource.status)
+        ).all()
+        source_counts = dict(source_rows)
+        source_total = sum(source_counts.values())
+        source_summary = ", ".join(
+            f"{state}={source_counts[state]}"
+            for state in ("pending", "fetched", "parsed", "fetch_failed", "parse_failed")
+            if source_counts.get(state)
+        ) or "none"
+
+        conversation_count = session.scalar(
+            select(func.count(Conversation.id))
+            .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+            .where(ConversationSource.project_id == target.id)
+        ) or 0
+        message_count = session.scalar(
+            select(func.count(ConversationMessage.id))
+            .join(Conversation, ConversationMessage.conversation_id == Conversation.id)
+            .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+            .where(ConversationSource.project_id == target.id)
+        ) or 0
+        memory_rows = session.execute(
+            select(ProjectAssertion.status, func.count())
+            .where(ProjectAssertion.project_id == target.id)
+            .group_by(ProjectAssertion.status)
+        ).all()
+        memory_counts = dict(memory_rows)
+        memory_total = sum(memory_counts.values())
+        memory_summary = ", ".join(
+            f"{state}={memory_counts[state]}"
+            for state in ("proposed", "accepted", "rejected", "superseded")
+            if memory_counts.get(state)
+        ) or "none"
+        repo = session.scalar(
+            select(RepositorySnapshot)
+            .where(RepositorySnapshot.project_id == target.id)
+            .order_by(RepositorySnapshot.inspected_at.desc())
+            .limit(1)
+        )
+        file_evidence_count = session.scalar(
+            select(func.count(RepositoryFileEvidence.id)).where(
+                RepositoryFileEvidence.project_id == target.id
+            )
+        ) or 0
+
+        typer.echo(f"Project: {target.name} [{target.id}]")
+        typer.echo(f"Sources: {source_total} ({source_summary})")
+        typer.echo(f"Conversations: {conversation_count}; messages: {message_count}")
+        typer.echo(f"Memory: {memory_total} ({memory_summary})")
+        if repo is None:
+            typer.echo("Repository: no inspection recorded")
+        else:
+            tree_state = "dirty" if repo.changed_files else "clean"
+            typer.echo(
+                f"Repository: {repo.repository_path}; branch={repo.branch or '(detached)'}; "
+                f"HEAD={repo.head_commit[:12]}; working_tree={tree_state}; "
+                f"file_evidence={file_evidence_count}"
+            )
+
+
 @project_app.command("delete")
 def delete_project(
     project: str,
