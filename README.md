@@ -87,6 +87,7 @@ relay memory add --project Migrato --kind constraint --text "Keep rollback avail
 relay memory extract --project Migrato
 relay memory list --project Migrato
 relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
+relay memory delete <memory-id> --project Migrato
 relay memory state <memory-id> --project Migrato --validation-state passed --validation-ref "pytest run 42"
 relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
@@ -134,6 +135,11 @@ statement as user-reviewed and accepted, keeps the original evidence link, and
 marks the earlier proposal or accepted item as superseded. Implementation and
 validation states reset on the correction because they may not apply to the
 changed statement.
+
+`memory delete <id> --project <name-or-id>` prompts before deleting one memory
+item. Its source conversation stays in the project. If the item is the target
+of a supersession link, delete the earlier item first or correct the current
+item so the history chain is not left dangling.
 
 `repo inspect <path> --project <name-or-id>` records read-only Git evidence:
 the current commit, branch, changed paths, and non-ignored file paths. It
