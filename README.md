@@ -54,9 +54,10 @@ The conflict evaluation is also synthetic and is not a real-world accuracy measu
 The handoff evaluator checks a synthetic task at 4,000 tokens for required
 memory coverage and excluded proposals; it does not replace a developer study.
 The comparison evaluator applies the same labeled requirements and budget to a
-conventional summary and Relay handoff. Its checked-in example is synthetic;
-it reports approximate character-based tokens, and continuation ratings must
-be entered from a blinded human evaluation.
+conventional summary and Relay handoff. It checks explicit evidence markers and
+Relay's labeled implementation/validation evidence. Its checked-in example is
+synthetic; it reports approximate character-based tokens, and continuation
+ratings must be entered from a blinded human evaluation.
 
 For a validation run, create a template outside the repository, add manually
 labeled required items, unsupported completion claims and evidence references,
