@@ -98,6 +98,16 @@ def import_chatgpt_transcript(
     except OSError as exc:
         raise ChatGPTTranscriptError(f"Could not read transcript file: {exc}") from exc
 
+    return import_chatgpt_transcript_data(data, source_url, session, project)
+
+
+def import_chatgpt_transcript_data(
+    data: bytes, source_url: str, session: Session, project: Project
+) -> TranscriptImportStats:
+    """Import bounded transcript bytes, such as text read from standard input."""
+    match = detect_source_url(source_url.strip())
+    if match is None or match.platform != "chatgpt":
+        raise ChatGPTTranscriptError("Source URL must be a recognized HTTPS ChatGPT share link.")
     normalized = parse_chatgpt_transcript(data)
     digest_payload = {
         "title": normalized.title,

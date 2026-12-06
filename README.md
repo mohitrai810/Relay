@@ -113,11 +113,17 @@ links you are authorized to access. Unsupported redirects and non-HTML
 responses are refused.
 
 When a public share page renders only in a browser, copy its visible transcript
-to a UTF-8 text file and use `conversation import-chatgpt-transcript` with the
-original share URL. The importer accepts `You said:` and `ChatGPT said:` role
-labels, stores normalized message text locally, and does not execute page code.
-This text format has no provider message IDs or timestamps, so Relay leaves
-those fields unknown.
+and pipe it directly to Relay with the original share URL:
+
+```powershell
+Get-Clipboard -Raw | relay conversation import-chatgpt-transcript - `
+  --source-url "https://chatgpt.com/share/example" --project Migrato
+```
+
+The command also accepts a UTF-8 text file path. The importer recognizes
+`You said:` and `ChatGPT said:` role labels, stores normalized message text
+locally, and does not execute page code. This text format has no provider
+message IDs or timestamps, so Relay leaves those fields unknown.
 
 `source import` runs the fetch and parse steps in order for the project's
 saved links. If any fetch fails, it stops before parsing so older snapshots
