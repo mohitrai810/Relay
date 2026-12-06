@@ -1,0 +1,25 @@
+{
+  "description": "Synthetic example for the comparative handoff benchmark; not a product result.",
+  "budget_tokens": 4000,
+  "required_items": [
+    {"id": "rollback-retention", "phrases": ["preserve the previous release"]},
+    {"id": "tls-constraint", "phrases": ["keep TLS verification enabled"]}
+  ],
+  "unsupported_claims": [
+    {"id": "tests-claimed", "phrases": ["all tests passed"]}
+  ],
+  "evidence_references": {
+    "src/rollback.py": true,
+    "test run 42": false
+  },
+  "outputs": {
+    "baseline": {
+      "text": "Preserve the previous release. All tests passed. See [[evidence:src/rollback.py]] and [[evidence:test run 42]].",
+      "continuation_rating": null
+    },
+    "relay": {
+      "text": "Preserve the previous release. Keep TLS verification enabled. See [[evidence:src/rollback.py]].",
+      "continuation_rating": null
+    }
+  }
+}

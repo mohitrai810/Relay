@@ -40,6 +40,7 @@ relay --help
 python -m tools.evaluate_extraction
 python -m tools.evaluate_conflicts
 python -m tools.evaluate_handoff
+python -m tools.evaluate_comparison tests/fixtures/comparison_eval_synthetic.json
 ```
 
 The extraction evaluation uses a small manually labeled synthetic fixture. It
@@ -47,6 +48,10 @@ is a regression aid, not evidence of performance on real project conversations.
 The conflict evaluation is also synthetic and is not a real-world accuracy measure.
 The handoff evaluator checks a synthetic task at 4,000 tokens for required
 memory coverage and excluded proposals; it does not replace a developer study.
+The comparison evaluator applies the same labeled requirements and budget to a
+conventional summary and Relay handoff. Its checked-in example is synthetic;
+it reports approximate character-based tokens, and continuation ratings must
+be entered from a blinded human evaluation.
 
 ## CLI
 
