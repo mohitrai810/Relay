@@ -8,6 +8,14 @@ import random
 from tools.evaluate_comparison import evaluate_comparison
 
 
+REVIEW_NOTE_FIELDS = (
+    "missing_critical_state",
+    "misleading_completion_claims",
+    "unclear_evidence",
+    "redundant_clarification_questions",
+)
+
+
 def create_template(path: Path, *, task: str, budget_tokens: int) -> None:
     if not task.strip() or isinstance(budget_tokens, bool) or budget_tokens <= 0:
         raise ValueError("A non-empty task and positive token budget are required.")
@@ -43,13 +51,21 @@ def prepare_blind_packet(fixture: Path, output_dir: Path, *, seed: int | None = 
     key_outputs = {}
     for system, label in labels.items():
         source = payload["outputs"][system]
-        blind_outputs[label] = {"text": source["text"], "continuation_rating": None}
+        blind_outputs[label] = {
+            "text": source["text"],
+            "continuation_rating": None,
+            "review_notes": {field: "" for field in REVIEW_NOTE_FIELDS},
+        }
         key_outputs[label] = system
     packet = {
         "case_id": payload.get("case_id", fixture.stem),
         "task": payload.get("task", ""),
         "budget_tokens": payload["budget_tokens"],
-        "review_instructions": "Review both outputs without guessing their source. Rate fresh-session usefulness from 1 (poor) to 5 (excellent).",
+        "review_instructions": (
+            "Review both outputs without guessing their source. Rate fresh-session usefulness "
+            "from 1 (poor) to 5 (excellent), then note any missing critical state, misleading "
+            "completion claims, unclear evidence, or redundant clarification questions."
+        ),
         "outputs": blind_outputs,
     }
     key = {
@@ -78,6 +94,10 @@ def merge_blind_ratings(
         label: packet.get("outputs", {}).get(label, {}).get("continuation_rating")
         for label in ("A", "B")
     }
+    review_notes = {
+        label: packet.get("outputs", {}).get(label, {}).get("review_notes", {})
+        for label in ("A", "B")
+    }
     if not isinstance(mapping, dict) or set(mapping) != {"A", "B"}:
         raise ValueError("Answer key must map labels A and B to the two systems.")
     if any(
@@ -87,9 +107,17 @@ def merge_blind_ratings(
         raise ValueError("Both blind outputs need a continuation rating from 1 to 5.")
     if set(mapping.values()) != {"baseline", "relay"}:
         raise ValueError("Answer key has an invalid system mapping.")
+    for label, notes in review_notes.items():
+        if not isinstance(notes, dict) or any(
+            not isinstance(notes.get(field, ""), str) for field in REVIEW_NOTE_FIELDS
+        ):
+            raise ValueError(f"Output {label} review_notes fields must be text.")
     result = json.loads(json.dumps(fixture))
     for label, system in mapping.items():
         result["outputs"][system]["continuation_rating"] = ratings[label]
+        result["outputs"][system]["review_notes"] = {
+            field: review_notes[label].get(field, "") for field in REVIEW_NOTE_FIELDS
+        }
     _write_new_json(output_path, result)
 
 
