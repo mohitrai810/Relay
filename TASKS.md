@@ -136,8 +136,10 @@ early CLI foundation, not a validated continuity product.
    transcript in the laptop browser but direct retrieval returns a
    metadata-only shell. The copied-transcript importer provides a local manual
    path while Relay reports this fetch/parse limitation without a bypass.
-2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle;
-   current tests verify the configuration path and strict verification offline.
+2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle.
+   Offline TLS integration tests now verify a configured test CA, certificate
+   chain and hostname; the laptop has no approved bundle configured, so the
+   corporate-network check remains outstanding.
 3. Expand extraction evaluation to a manually labeled real-project fixture
    and reduce false positives before enabling model suggestions. A private
    spot check on the imported share conversation showed user-only mode proposing
