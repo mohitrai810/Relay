@@ -189,6 +189,7 @@ def compile_handoff(
     others.sort(
         key=lambda item: (
             len(task_terms & _terms(item.content)),
+            bool(item.evidence_message_id or item.evidence_ref),
             item.created_at,
         ),
         reverse=True,
