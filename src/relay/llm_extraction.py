@@ -313,6 +313,7 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
                     "schema": _OUTPUT_SCHEMA,
                 },
             },
+            **({"plugins": [{"id": "response-healing"}]} if provider == "openrouter" else {}),
             **({"provider": {"require_parameters": True}} if provider == "openrouter" else {}),
         },
     )

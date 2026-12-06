@@ -90,6 +90,13 @@ def test_llm_candidates_must_quote_a_known_message_exactly(llm_db):
         _validated_items(invented, [_Message(user.id, "user", user.content)])
 
 
+def test_malformed_json_is_rejected_without_echoing_model_output():
+    malformed = "```json\n{ items: [] }\n```"
+    with pytest.raises(LLMExtractionError, match="did not return valid JSON") as error:
+        _validated_items(malformed, [])
+    assert malformed not in str(error.value)
+
+
 def test_huggingface_free_mode_requires_live_zero_price_structured_provider(monkeypatch):
     monkeypatch.setattr(
         "relay.llm_extraction._http_json",
@@ -233,6 +240,7 @@ def test_openai_and_huggingface_requests_use_strict_json_schema(monkeypatch):
         assert payload["response_format"]["json_schema"]["schema"]["additionalProperties"] is False
         if provider == "openrouter":
             assert payload["provider"] == {"require_parameters": True}
+            assert payload["plugins"] == [{"id": "response-healing"}]
 
 
 @pytest.mark.parametrize("content", [
