@@ -30,6 +30,21 @@ def test_version_command():
     assert "Relay v0.1.0" in result.stdout
 
 
+def test_source_detect_distinguishes_recognition_from_parser_support():
+    supported = runner.invoke(app, [
+        "source", "detect", "https://chatgpt.com/share/example"
+    ])
+    unsupported = runner.invoke(app, [
+        "source", "detect", "https://claude.ai/share/example"
+    ])
+
+    assert supported.exit_code == 0, supported.output
+    assert "Parser: chatgpt-share-html-v1" in supported.output
+    assert unsupported.exit_code == 0, unsupported.output
+    assert "Parser: unavailable" in unsupported.output
+    assert "does not mean transcript import is supported" in unsupported.output
+
+
 def test_project_status_summarizes_ingestion_memory_and_repository(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     result = runner.invoke(app, ["project", "create", "Status view"])

@@ -3,6 +3,7 @@ from sqlalchemy import create_engine, inspect, text
 from relay.database import (
     _ensure_assertion_state_columns,
     _ensure_repository_evidence_line_columns,
+    _ensure_conversation_parser_version_column,
 )
 
 
@@ -38,4 +39,25 @@ def test_existing_repository_evidence_gets_optional_line_range_columns():
 
     columns = {column["name"] for column in inspect(engine).get_columns("repository_file_evidence")}
     assert {"start_line", "end_line"} <= columns
+    engine.dispose()
+
+
+def test_existing_conversations_get_optional_parser_version_column():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE conversations (id VARCHAR(36) PRIMARY KEY, content_hash VARCHAR(64))"
+        ))
+        connection.execute(text(
+            "INSERT INTO conversations (id, content_hash) VALUES ('old-chat', 'abc')"
+        ))
+
+    _ensure_conversation_parser_version_column(engine)
+
+    columns = {column["name"] for column in inspect(engine).get_columns("conversations")}
+    assert "parser_version" in columns
+    with engine.connect() as connection:
+        assert connection.execute(text(
+            "SELECT parser_version FROM conversations WHERE id='old-chat'"
+        )).scalar_one() is None
     engine.dispose()

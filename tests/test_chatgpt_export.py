@@ -56,6 +56,8 @@ def test_export_import_is_idempotent_and_updates_changed_conversations(tmp_path)
         first = import_chatgpt_export(export_path, session, project)
         session.commit()
         assert (first.created, first.updated, first.unchanged, first.messages) == (1, 0, 0, 3)
+        imported_conversation = session.scalar(select(Conversation))
+        assert imported_conversation.parser_version == "chatgpt-export-json-v1"
 
         repeated = import_chatgpt_export(export_path, session, project)
         session.commit()

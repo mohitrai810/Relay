@@ -15,6 +15,7 @@ from relay.sources import detect_source_url
 
 
 MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024
+PARSER_VERSION = "chatgpt-copied-transcript-v1"
 _ROLE_LINE = re.compile(r"^(You said:|ChatGPT said:)\s*$")
 
 
@@ -139,7 +140,7 @@ def import_chatgpt_transcript_data(
         select(Conversation).where(Conversation.source_id == source.id)
     )
     _conversation, changed = persist_normalized_conversation(
-        session, source, normalized, content_hash
+        session, source, normalized, content_hash, parser_version=PARSER_VERSION
     )
     if not changed:
         return TranscriptImportStats(0, 0, 1, 0)

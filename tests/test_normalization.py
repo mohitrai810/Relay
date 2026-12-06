@@ -94,6 +94,30 @@ def test_same_hash_is_idempotent(db_session):
     assert session.scalar(select(func.count()).select_from(ConversationMessage)) == 2
 
 
+def test_parser_version_change_reprocesses_same_source_hash(db_session):
+    session, source = db_session
+    first, changed = persist_normalized_conversation(
+        session, source, make_conversation("Parser one"), "a" * 64,
+        parser_version="chatgpt-share-html-v1",
+    )
+    assert changed is True
+    session.flush()
+
+    same, changed = persist_normalized_conversation(
+        session, source, make_conversation("Parser two"), "a" * 64,
+        parser_version="chatgpt-share-html-v2",
+    )
+
+    assert changed is True
+    assert same.id == first.id
+    assert same.parser_version == "chatgpt-share-html-v2"
+    message = session.scalar(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == same.id,
+        ConversationMessage.sequence == 1,
+    ))
+    assert message.content == "Parser two"
+
+
 def test_changed_hash_replaces_messages_without_duplicating_conversation(db_session):
     session, source = db_session
     first, _ = persist_normalized_conversation(

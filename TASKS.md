@@ -12,8 +12,9 @@ early CLI foundation, not a validated continuity product.
   repository snapshot/evidence count.
 - Initial HTTPS share-link recognition for selected ChatGPT, Claude, and
   Gemini host and `/share/` patterns.
-- `relay source detect <url>` reports recognition without claiming the link is
-  accessible or importing its contents.
+- `relay source detect <url>` reports provider recognition separately from
+  parser support and link availability, so Claude/Gemini detection is not
+  presented as successful transcript import.
 - `relay source add <url> [<url> ...] --project <name-or-id>` validates all
   supplied URLs before saving any, deduplicates repeated links in the command
   and project, and reports which links are new. `source list` shows them.
@@ -43,6 +44,11 @@ early CLI foundation, not a validated continuity product.
   shells cannot be imported, and records `parse_failed` for source review. The
   checked-in parser fixture is synthetic and does not establish live-provider
   compatibility.
+- Provider parsers implement a common local adapter contract and registry.
+  Only ChatGPT share HTML is registered; Claude and Gemini links are recognized
+  but their page parsers remain unsupported. HTML, JSON-export and copied-text
+  imports record their parser version and reprocess unchanged source bytes when
+  that version changes.
 - `relay source import --project <name-or-id>` runs fetch then parse as one
   workflow. If any fetch fails it stops before parsing, preventing stale local
   snapshots from being treated as new imports.

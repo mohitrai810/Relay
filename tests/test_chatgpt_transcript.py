@@ -76,6 +76,12 @@ def test_cli_import_is_idempotent_and_reuses_saved_share_source(tmp_path, monkey
     shown = runner.invoke(app, ["conversation", "list", "--project", "Transcript import"])
     assert shown.exit_code == 0, shown.output
     assert "3 messages" in shown.output
+    conversation_id = shown.output.split("[")[1].split("]", 1)[0]
+    details = runner.invoke(
+        app, ["conversation", "show", conversation_id, "--project", "Transcript import"]
+    )
+    assert details.exit_code == 0, details.output
+    assert "Parser version: chatgpt-copied-transcript-v1" in details.output
 
 
 def test_cli_import_reads_transcript_from_stdin_without_temp_file(tmp_path, monkeypatch):
