@@ -26,6 +26,8 @@ class RepositoryFileInspection:
     content_hash: str
     size_bytes: int
     line_count: int
+    start_line: int | None = None
+    end_line: int | None = None
 
 
 MAX_REPOSITORY_FILE_BYTES = 2 * 1024 * 1024
@@ -108,6 +110,9 @@ def inspect_repository_file(
     repository_root: Path,
     relative_path: str,
     indexed_files: tuple[str, ...] | list[str],
+    *,
+    start_line: int | None = None,
+    end_line: int | None = None,
 ) -> RepositoryFileInspection:
     """Fingerprint one selected text file; never return or persist its content."""
     relative = Path(relative_path)
@@ -151,9 +156,21 @@ def inspect_repository_file(
     except UnicodeDecodeError as exc:
         raise RepositoryInspectionError("Selected file is not valid UTF-8 text.") from exc
 
+    line_count = len(decoded.splitlines())
+    if (start_line is None) != (end_line is None):
+        raise RepositoryInspectionError("Provide both start and end lines.")
+    if start_line is not None and (
+        start_line < 1 or end_line < start_line or end_line > line_count
+    ):
+        raise RepositoryInspectionError(
+            f"Line range must be within 1..{line_count} and start before end."
+        )
+
     return RepositoryFileInspection(
         file_path=normalized,
         content_hash=hashlib.sha256(content).hexdigest(),
         size_bytes=len(content),
-        line_count=len(decoded.splitlines()),
+        line_count=line_count,
+        start_line=start_line,
+        end_line=end_line,
     )

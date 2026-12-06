@@ -830,8 +830,11 @@ def inspect_repo(
 def record_repo_file_evidence(
     file_path: str,
     project: str = typer.Option(..., "--project", help="Project name or ID."),
+    lines: str | None = typer.Option(
+        None, "--lines", help="Optional inclusive line range, for example 12:24."
+    ),
 ):
-    """Record hash-only evidence for one explicitly selected text file."""
+    """Record hash-only evidence and an optional line range for a selected text file."""
     initialize_database()
     Session = get_session_factory()
     with Session() as session:
@@ -846,9 +849,16 @@ def record_repo_file_evidence(
         )
         if snapshot is None:
             raise typer.BadParameter("Run 'repo inspect' for this project before recording file evidence.")
+        start_line = end_line = None
+        if lines is not None:
+            parts = lines.split(":")
+            if len(parts) != 2 or not all(part.isdecimal() for part in parts):
+                raise typer.BadParameter("Line range must use START:END with positive integers.")
+            start_line, end_line = (int(part) for part in parts)
         try:
             evidence = inspect_repository_file(
-                Path(snapshot.repository_path), file_path, snapshot.files
+                Path(snapshot.repository_path), file_path, snapshot.files,
+                start_line=start_line, end_line=end_line,
             )
         except RepositoryInspectionError as exc:
             raise typer.BadParameter(str(exc)) from exc
@@ -866,17 +876,23 @@ def record_repo_file_evidence(
                 content_hash=evidence.content_hash,
                 size_bytes=evidence.size_bytes,
                 line_count=evidence.line_count,
+                start_line=evidence.start_line,
+                end_line=evidence.end_line,
             )
             session.add(record)
         else:
             record.content_hash = evidence.content_hash
             record.size_bytes = evidence.size_bytes
             record.line_count = evidence.line_count
+            record.start_line = evidence.start_line
+            record.end_line = evidence.end_line
         session.commit()
         typer.echo(f"File evidence recorded: {record.id}")
         typer.echo(f"Path: {record.file_path}")
         typer.echo(f"SHA-256: {record.content_hash}")
         typer.echo(f"Size: {record.size_bytes} bytes; lines: {record.line_count}")
+        if record.start_line is not None:
+            typer.echo(f"Selected line range: {record.start_line}:{record.end_line}")
         typer.echo("File content was not stored or printed.")
 
 

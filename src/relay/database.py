@@ -34,6 +34,7 @@ def initialize_database():
     engine = get_engine()
     Base.metadata.create_all(engine)
     _ensure_assertion_state_columns(engine)
+    _ensure_repository_evidence_line_columns(engine)
     engine.dispose()
 
 
@@ -51,4 +52,18 @@ def _ensure_assertion_state_columns(engine):
             if name not in columns:
                 connection.execute(
                     text(f"ALTER TABLE project_assertions ADD COLUMN {name} {definition}")
+                )
+
+
+def _ensure_repository_evidence_line_columns(engine):
+    columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("repository_file_evidence")
+    }
+    additions = {"start_line": "INTEGER", "end_line": "INTEGER"}
+    with engine.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(
+                    text(f"ALTER TABLE repository_file_evidence ADD COLUMN {name} {definition}")
                 )
