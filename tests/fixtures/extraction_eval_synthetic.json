@@ -1,5 +1,6 @@
 {
   "description": "Synthetic manually labeled conversation snippets for extractor evaluation; not a real-project benchmark.",
+  "include_assistant": true,
   "items": [
     {
       "role": "user",
