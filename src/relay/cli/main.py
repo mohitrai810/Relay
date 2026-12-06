@@ -21,6 +21,7 @@ from relay.chatgpt_transcript import (
     import_chatgpt_transcript_data,
     import_labeled_transcript,
     import_labeled_transcript_data,
+    write_prepared_transcript,
 )
 from relay.fetcher import FetchError, fetch_shared_page
 from relay.models import (
@@ -625,6 +626,29 @@ def import_labeled_transcript_text(
         f"Transcript imported locally: {stats.created} new, {stats.updated} updated, "
         f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
     )
+
+
+@conversation_app.command("prepare-transcript")
+def prepare_copied_transcript_file(
+    path: str = typer.Argument("-", help="Copied page text file, or '-' to read standard input."),
+    source_url: str = typer.Option(..., "--source-url", help="Recognized share URL for provenance."),
+    output: Path = typer.Option(..., "--output", help="New labeled transcript file to create."),
+):
+    """Turn copied share-page text into a reviewable, role-labeled transcript file."""
+    try:
+        if path == "-":
+            copied_text = sys.stdin.read(MAX_TRANSCRIPT_BYTES + 1).encode("utf-8")
+        else:
+            input_path = Path(path)
+            if not input_path.is_file():
+                raise ChatGPTTranscriptError("Copied page text path must point to a local file.")
+            if input_path.stat().st_size > MAX_TRANSCRIPT_BYTES:
+                raise ChatGPTTranscriptError("Copied page text exceeds the 10 MiB import limit.")
+            copied_text = input_path.read_bytes()
+        messages = write_prepared_transcript(copied_text, source_url, output)
+    except (ChatGPTTranscriptError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"Labeled transcript created: {output} ({messages} messages). Review it before import.")
 
 
 @conversation_app.command("show")
