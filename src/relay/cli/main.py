@@ -1,6 +1,7 @@
 
 import hashlib
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 import sys
@@ -50,6 +51,11 @@ from relay.memory import (
     supersede_assertion,
     correct_assertion,
     delete_assertion,
+)
+from relay.llm_extraction import (
+    LLMExtractionError,
+    extract_llm_proposals,
+    list_huggingface_free_models,
 )
 from relay.extraction_eval import build_extraction_fixture, write_extraction_fixture
 from relay.normalization import persist_normalized_conversation
@@ -796,6 +802,82 @@ def extract_memory(
         )
         for item in proposals:
             typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+
+
+@memory_app.command("extract-llm")
+def extract_memory_llm(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    provider: str = typer.Option(..., "--provider", help="openai or huggingface."),
+    model: str = typer.Option(..., "--model", help="Provider model ID."),
+    include_assistant: bool = typer.Option(
+        False, "--include-assistant", help="Also send assistant messages for extraction."
+    ),
+    confirm_external: bool = typer.Option(
+        False,
+        "--confirm-external",
+        help="Confirm sending new project messages to the selected provider.",
+    ),
+):
+    """Send new messages to an explicitly selected LLM and save cited proposals."""
+    if provider not in {"openai", "huggingface"}:
+        raise typer.BadParameter("Provider must be 'openai' or 'huggingface'.")
+    if not confirm_external:
+        raise typer.BadParameter(
+            "This sends new conversation text to the selected external provider. "
+            "Review your data and rerun with --confirm-external to continue."
+        )
+    token_name = "OPENAI_API_KEY" if provider == "openai" else "HF_TOKEN"
+    token = os.environ.get(token_name, "").strip()
+    if not token:
+        raise typer.BadParameter(f"Set {token_name} in your local environment; never paste it into chat.")
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        try:
+            result = extract_llm_proposals(
+                session,
+                target,
+                provider=provider,
+                model=model.strip(),
+                token=token,
+                include_assistant=include_assistant,
+            )
+        except LLMExtractionError as exc:
+            session.rollback()
+            raise typer.BadParameter(str(exc)) from exc
+        session.commit()
+    typer.echo(
+        f"LLM extraction completed with {provider}/{model}; scanned "
+        f"{result.messages_scanned} new message(s) in {result.batches} batch(es)."
+    )
+    typer.echo(f"Proposed {len(result.proposals)} evidence-checked item(s); none were accepted automatically.")
+    for item in result.proposals:
+        typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+
+
+@memory_app.command("models")
+def list_memory_models(
+    provider: str = typer.Option("huggingface", "--provider", help="huggingface."),
+):
+    """List Hugging Face models currently marked free with schema support."""
+    if provider != "huggingface":
+        raise typer.BadParameter("Model discovery currently supports only 'huggingface'.")
+    token = os.environ.get("HF_TOKEN", "").strip()
+    if not token:
+        raise typer.BadParameter("Set HF_TOKEN locally; never paste it into chat.")
+    try:
+        models = list_huggingface_free_models(token)
+    except LLMExtractionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if not models:
+        typer.echo("No live Hugging Face models are currently marked free with structured-output support.")
+        return
+    typer.echo("Models currently listed at zero price (availability may change):")
+    for item in models:
+        typer.echo(f"{item.model}  providers: {', '.join(item.providers)}")
 
 
 @memory_app.command("prepare-eval")

@@ -106,6 +106,21 @@ early CLI foundation, not a validated continuity product.
   `--include-assistant` opts into assistant replies as a separate proposal mode.
   Changed conversations clear stale scan records; a ruleset version change permits
   reprocessing.
+- `relay memory extract-llm` can send new messages to an explicitly selected
+  OpenAI or Hugging Face model after `--confirm-external`. It requires the
+  matching local environment token, validates strict structured output, accepts
+  only exact excerpts with message IDs from the same batch, and saves only
+  reviewable proposals. Hugging Face mode pins a live provider currently marked
+  free with structured-output support and refuses paid fallback; free availability
+  is not guaranteed. Automated tests mock both provider paths; no live model call
+  has been made.
+- `relay memory models --provider huggingface` lists current models whose
+  metadata marks a live provider as both zero-priced and structured-output
+  capable; a local `HF_TOKEN` is required and no conversation text is sent.
+- `python -m tools.evaluate_llm_extraction <fixture.json> --provider huggingface
+  --model <owner/model> --confirm-external` scores an LLM on a labeled fixture.
+  It sends only that fixture to the selected provider and reports precision and
+  recall for that dataset.
 - `relay memory prepare-eval --project <name-or-id>` creates a private,
   manually labeled extraction-evaluation fixture in Relay's local studies
   directory. It omits source URLs, defaults to user messages, refuses to
@@ -179,17 +194,19 @@ early CLI foundation, not a validated continuity product.
    Offline TLS integration tests now verify a configured test CA, certificate
    chain and hostname; the laptop has no approved bundle configured, so the
    corporate-network check remains outstanding.
-3. Use `relay memory prepare-eval` to create and label a real-project fixture,
-   and reduce false positives before enabling model suggestions. A private
-   labeled spot check of the imported share conversation (3 user messages)
-   scored 1 TP, 0 FP, 0 FN for the user-reported SSL failure. This is one case,
-   not a general accuracy result; the full conversation and labels remain under
-   local app data, outside Git.
+3. Create and label a real, project-relevant fixture with `relay memory
+   prepare-eval`. The current imported Claude share (Italy/book-club discussion)
+   is only an import sample and is not suitable for evaluating project memory.
+   The previously supplied Relay ChatGPT share returns a metadata-only shell;
+   use a local export or role-labeled transcript for a valid project fixture.
+   Do not treat synthetic or unrelated-chat scores as product accuracy.
 4. Run the documented beta with 5–10 developers; compare handoffs with
    conventional summaries at equal budgets and measure decision recall,
    false-completion rate, and continuation quality.
-5. Add a configured, schema-validated model extractor only after the fixture is
-   strong enough to measure; all model results must remain reviewable proposals.
+5. Run the configured model extractor on a labeled, project-relevant fixture.
+   The only checked-in evaluation is synthetic; no real model call has been made.
+   Keep all model results as reviewable proposals and compare them with the
+   deterministic baseline before considering automatic use.
 6. Run the documented hands-on competitor teardown and evaluate BM25 retrieval
    against larger labeled real-project sets; current ranking is lexical and
    needs broader evidence before product claims.
