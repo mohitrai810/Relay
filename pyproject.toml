@@ -17,6 +17,9 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
 ]
+tokenizer = [
+    "tiktoken>=0.11.0",
+]
 
 [project.scripts]
 relay = "relay.cli.main:app"

@@ -1,5 +1,6 @@
 import pytest
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
@@ -75,6 +76,37 @@ def test_handoff_includes_mandatory_constraints_and_relevant_memory(compiler_db)
     assert "character-based estimate, not a model tokenizer" in result.markdown
     assert pending.status == "proposed"
     assert irrelevant.status == "accepted"
+
+
+def test_handoff_can_count_with_selected_local_encoding(compiler_db, monkeypatch):
+    session, project = compiler_db
+
+    class FakeEncoding:
+        def encode(self, text, disallowed_special=()):
+            return text.split()
+
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "tiktoken",
+        SimpleNamespace(get_encoding=lambda name: FakeEncoding()),
+    )
+    result = compile_handoff(
+        session, project, "Implement rollback safety", budget=1000,
+        tokenizer="o200k_base",
+    )
+
+    assert result.tokenizer == "o200k_base"
+    assert "o200k_base content count before report footer; excludes model prompt framing" in result.markdown
+    measured_text = result.markdown.split("\n---\nEstimated size:", 1)[0]
+    assert result.estimated_tokens == len(measured_text.split())
+
+
+def test_handoff_rejects_unknown_tokenizer_encoding(compiler_db):
+    session, project = compiler_db
+    with pytest.raises(ValueError, match="Tokenizer must be"):
+        compile_handoff(
+            session, project, "Implement rollback safety", tokenizer="unknown"
+        )
 
 
 def test_handoff_uses_evidence_as_tie_break_before_recency(compiler_db):

@@ -30,11 +30,32 @@ class HandoffCompilation:
     estimated_tokens: int
     included_assertion_ids: tuple[str, ...]
     requested_budget: int
+    tokenizer: str
 
 
 def _estimate_tokens(text: str) -> int:
     """Conservative rough estimate; this is not a model-specific tokenizer."""
     return max(1, math.ceil(len(text) / 3.5))
+
+
+def _token_counter(tokenizer: str):
+    if tokenizer == "approx":
+        return _estimate_tokens
+    if tokenizer not in {"o200k_base", "cl100k_base", "p50k_base", "r50k_base"}:
+        raise ValueError(
+            "Tokenizer must be approx, o200k_base, cl100k_base, p50k_base, or r50k_base."
+        )
+    try:
+        import tiktoken
+    except ImportError as exc:
+        raise ValueError(
+            "Real tokenizer support is optional; install Relay with `pip install -e '.[tokenizer]'`."
+        ) from exc
+    try:
+        encoding = tiktoken.get_encoding(tokenizer)
+    except Exception as exc:
+        raise ValueError(f"Could not load tokenizer encoding '{tokenizer}': {exc}") from exc
+    return lambda text: max(1, len(encoding.encode(text, disallowed_special=())))
 
 
 def _terms(text: str) -> set[str]:
@@ -153,11 +174,13 @@ def compile_handoff(
     project: Project,
     task: str,
     budget: int = 4000,
+    tokenizer: str = "approx",
 ) -> HandoffCompilation:
     """Compile accepted memory, prioritizing all constraints and decisions.
 
-    Relevance is keyword overlap with the task. The estimate uses characters
-    per token and is intentionally labeled as approximate in the output.
+    Relevance is keyword overlap with the task. Token counts use the selected
+    local encoding, or a labeled character-based estimate by default. Model
+    prompt framing is not included.
     """
     task = task.strip()
     if not task:
@@ -166,6 +189,7 @@ def compile_handoff(
         raise ValueError("Task text must be 4000 characters or less.")
     if budget < 100 or budget > 100_000:
         raise ValueError("Budget must be between 100 and 100000 tokens.")
+    count_tokens = _token_counter(tokenizer)
 
     assertions = session.scalars(
         select(ProjectAssertion)
@@ -215,13 +239,13 @@ def compile_handoff(
     selected: list[ProjectAssertion] = []
     selected_text = ""
     fixed = f"# Handoff: {project.name}\n\n## Task\n\n{task}\n\n"
-    reserve = _estimate_tokens(fixed + repository_evidence) + 35
+    reserve = count_tokens(fixed + repository_evidence) + 35
     available = max(0, budget - reserve)
 
     for item in mandatory:
         selected.append(item)
         selected_text += rendered_item(item)
-    mandatory_cost = _estimate_tokens(selected_text)
+    mandatory_cost = count_tokens(selected_text)
     remaining = max(0, available - mandatory_cost)
 
     for item in others:
@@ -229,7 +253,7 @@ def compile_handoff(
         if score == 0:
             continue
         block = rendered_item(item)
-        cost = _estimate_tokens(block)
+        cost = count_tokens(block)
         if cost <= remaining:
             selected.append(item)
             selected_text += block
@@ -267,14 +291,20 @@ def compile_handoff(
             "they were retained for safety.\n\n"
         )
     markdown = "".join(sections).rstrip() + "\n"
-    estimated = _estimate_tokens(markdown)
+    estimated = count_tokens(markdown)
+    count_label = (
+        "approximate character-based estimate, not a model tokenizer"
+        if tokenizer == "approx"
+        else f"{tokenizer} content count before report footer; excludes model prompt framing"
+    )
     markdown += (
-        f"\n---\nEstimated size: approximately {estimated} tokens "
-        f"(character-based estimate, not a model tokenizer); requested budget: {budget}.\n"
+        f"\n---\nEstimated size: {estimated} tokens "
+        f"({count_label}); requested budget: {budget}.\n"
     )
     return HandoffCompilation(
         markdown=markdown,
         estimated_tokens=estimated,
         included_assertion_ids=tuple(item.id for item in selected),
         requested_budget=budget,
+        tokenizer=tokenizer,
     )
