@@ -235,6 +235,32 @@ def test_openai_and_huggingface_requests_use_strict_json_schema(monkeypatch):
             assert payload["provider"] == {"require_parameters": True}
 
 
+@pytest.mark.parametrize("content", [
+    [{"type": "text", "text": '{"items": []}'}],
+    [{"type": "output_text", "text": '{"items": []}'}],
+    {"items": []},
+])
+def test_openrouter_normalizes_text_blocks_and_parsed_json(monkeypatch, content):
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda *_args, **_kwargs: {"choices": [{"message": {"content": content}}]},
+    )
+
+    assert _complete_chat("openrouter", "openrouter/free", "test-token", "[]") == '{"items": []}'
+
+
+def test_openrouter_rejects_non_text_content_blocks(monkeypatch):
+    monkeypatch.setattr(
+        "relay.llm_extraction._http_json",
+        lambda *_args, **_kwargs: {"choices": [{"message": {"content": [
+            {"type": "image_url", "image_url": {"url": "https://example.invalid/image"}},
+        ]}}]},
+    )
+
+    with pytest.raises(LLMExtractionError, match="mixed or non-text content blocks"):
+        _complete_chat("openrouter", "openrouter/free", "test-token", "[]")
+
+
 def test_llm_extraction_saves_proposals_with_evidence_and_is_idempotent(llm_db):
     session, project, user, assistant = llm_db
     seen = []

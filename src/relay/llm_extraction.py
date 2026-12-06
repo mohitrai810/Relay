@@ -154,6 +154,35 @@ def _validate_openrouter_free_model(model: str) -> None:
         )
 
 
+def _completion_text(content: object) -> str:
+    """Normalize OpenAI-compatible text blocks without accepting other modalities."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        # Some compatible gateways return an already-decoded structured object.
+        return json.dumps(content, ensure_ascii=False)
+    if isinstance(content, list):
+        text_parts = []
+        for part in content:
+            if (
+                isinstance(part, dict)
+                and part.get("type") in {"text", "output_text"}
+                and isinstance(part.get("text"), str)
+            ):
+                text_parts.append(part["text"])
+            else:
+                raise LLMExtractionError(
+                    "Model provider returned mixed or non-text content blocks; "
+                    "choose a text-only model that supports structured output."
+                )
+        if text_parts:
+            return "".join(text_parts)
+    raise LLMExtractionError(
+        "Model provider returned no text content for its structured response; "
+        "try a specific free model from 'relay memory models --provider openrouter'."
+    )
+
+
 def _http_json(
     url: str,
     *,
@@ -292,9 +321,7 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
         content = choices[0]["message"]["content"]
     except (TypeError, IndexError, KeyError) as exc:
         raise LLMExtractionError("Model provider returned no chat-completion text.") from exc
-    if not isinstance(content, str):
-        raise LLMExtractionError("Model provider returned non-text structured output.")
-    return content
+    return _completion_text(content)
 
 
 def _scan_version(provider: str, model: str, include_assistant: bool) -> str:
