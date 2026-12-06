@@ -47,9 +47,10 @@ early CLI foundation, not a validated continuity product.
   compatibility.
 - Provider parsers implement a common local adapter contract and registry.
   Only ChatGPT share HTML is registered; Claude and Gemini links are recognized
-  but their page parsers remain unsupported. HTML, JSON-export and copied-text
-  imports record their parser version and reprocess unchanged source bytes when
-  that version changes.
+  but their live-page parsers remain unsupported. A provider-neutral,
+  role-labeled local transcript path covers copied text from recognized share
+  links. HTML, JSON-export and copied-text imports record their parser version
+  and reprocess unchanged source bytes when that version changes.
 - `relay source import --project <name-or-id>` runs fetch then parse as one
   workflow. If any fetch fails it stops before parsing, preventing stale local
   snapshots from being treated as new imports. It skips recognized providers
