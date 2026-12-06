@@ -24,6 +24,28 @@ def test_batch_evaluator_aggregates_multiple_labeled_cases(tmp_path):
     assert results["relay"].within_budget_cases == 2
 
 
+def test_batch_evaluator_reports_paired_recall_and_rating_outcomes(tmp_path):
+    import_dir = tmp_path / "cases"
+    import_dir.mkdir()
+    for index, (baseline_rating, relay_rating) in enumerate(((2, 4), (4, 4))):
+        payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        payload["outputs"]["baseline"]["continuation_rating"] = baseline_rating
+        payload["outputs"]["relay"]["continuation_rating"] = relay_rating
+        (import_dir / f"case-{index}.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+    paired = evaluate_batch(import_dir)["paired"]
+
+    assert paired.cases == 2
+    assert paired.mean_decision_recall_delta == 0.5
+    assert paired.rated_pairs == 2
+    assert paired.mean_rating_delta == 1.0
+    assert paired.relay_rating_wins == 1
+    assert paired.rating_ties == 1
+    assert paired.relay_rating_losses == 0
+
+
 def test_template_creation_is_explicit_and_avoids_overwrite(tmp_path):
     path = tmp_path / "case.json"
     create_template(path, task="Add rollback checks", budget_tokens=4000)

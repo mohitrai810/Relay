@@ -174,6 +174,9 @@ early CLI foundation, not a validated continuity product.
   an A/B blinded review packet with a separate answer key, or merges collected
   continuation ratings back into the labeled fixture. Generated study data
   belongs outside Git.
+- The beta comparison evaluator reports paired decision-recall and reviewer-
+  rating deltas, plus Relay's win/tie/loss counts, alongside per-system metrics.
+  It counts a rating pair only when both blind outputs for a case are rated.
 - `docs/BETA_VALIDATION_PROTOCOL.md` documents private-data rules, the
   participant workflow, paired 4,000-token comparisons, proposed success
   measures, and commands for the existing blinded-study tooling. It prepares
@@ -211,6 +214,9 @@ early CLI foundation, not a validated continuity product.
    against larger labeled real-project sets; current ranking is lexical and
    needs broader evidence before product claims.
    Tokenizer mode measures content tokens but excludes provider framing.
+7. Recruit and run the 5–10 developer beta described in
+   `docs/BETA_VALIDATION_PROTOCOL.md`; tooling reports paired deltas but has no
+   participant data or real-project results yet.
 
 Never disable TLS verification or bypass authentication, private access
 controls, CAPTCHAs, or provider restrictions. Treat imported text as untrusted

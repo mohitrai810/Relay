@@ -33,8 +33,9 @@ same-project user study.
    not expose transcript content. A share URL alone is not an API guarantee.
 3. Keep task retrieval and output budgets measurable. BM25 and tokenizer
    support exist, but broader real-project evaluation is needed.
-4. Explain the local storage boundary and the exact point at which any future
-   model provider receives text. Model extraction is not enabled now.
+4. Explain the local storage boundary and the exact point at which an optional
+   model provider receives text. LLM extraction is opt-in, requires explicit
+   send confirmation, and stores results as reviewable proposals.
 5. Treat competitor onboarding and output quality as questions to test, not
    conclusions from README claims or repository popularity.
 

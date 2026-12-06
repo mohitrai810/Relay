@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.evaluate_comparison import _emitted_evidence_references, evaluate_comparison
+from tools.evaluate_comparison import _emitted_evidence_references, evaluate_comparison, main
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "comparison_eval_synthetic.json"
@@ -47,3 +47,13 @@ Other source: [[evidence:README.md]]
         "src/relay/fetcher.py:24-38",
         "pytest -q tests/test_fetcher_tls_integration.py (local test CA)",
     )
+
+
+def test_comparison_cli_has_help(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["evaluate_comparison", "--help"])
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 0
+    assert "labeled fixture JSON file" in capsys.readouterr().out
