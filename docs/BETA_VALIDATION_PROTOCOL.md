@@ -72,8 +72,12 @@ python -m tools.prepare_study --merge-ratings `
 ```
 
 Run the comparison evaluator over the local beta directory after collecting
-multiple completed cases. Keep the key and raw history separate from reviewer
-packets. Do not publish participant data in issues or pull requests.
+multiple completed cases. It reports the sample count, paired recall delta,
+paired rating delta, and Relay rating wins/ties/losses alongside per-system
+metrics. A pair counts as rated only when the same case has both blind ratings;
+unrated cases are still included in content metrics. Keep the key and raw
+history separate from reviewer packets. Do not publish participant data in
+issues or pull requests.
 
 ## What remains external
 

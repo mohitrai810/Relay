@@ -1,11 +1,11 @@
 """Compare a conventional summary and Relay handoff against the same labels."""
 
 from dataclasses import dataclass
+import argparse
 import json
 import math
 from pathlib import Path
 import re
-import sys
 
 
 EVIDENCE_MARKER = re.compile(r"\[\[evidence:([^\]]+)\]\]", re.IGNORECASE)
@@ -79,6 +79,17 @@ class BatchMetrics:
     @property
     def evidence_validity(self) -> float | None:
         return self.evidence_valid / self.evidence_emitted if self.evidence_emitted else None
+
+
+@dataclass(frozen=True)
+class PairedBatchMetrics:
+    cases: int
+    mean_decision_recall_delta: float
+    rated_pairs: int
+    mean_rating_delta: float | None
+    relay_rating_wins: int
+    rating_ties: int
+    relay_rating_losses: int
 
 
 def _validate_phrases(items: object, label: str) -> list[dict]:
@@ -162,13 +173,16 @@ def evaluate_comparison(path: Path) -> dict[str, OutputMetrics]:
     }
 
 
-def evaluate_batch(directory: Path) -> dict[str, BatchMetrics]:
+def evaluate_batch(directory: Path) -> dict[str, BatchMetrics | PairedBatchMetrics]:
     paths = sorted(path for path in directory.glob("*.json") if not path.stem.endswith("_template"))
     if not paths:
         raise ValueError(f"No comparison JSON fixtures found in {directory}.")
     totals: dict[str, list[OutputMetrics]] = {"baseline": [], "relay": []}
+    paired: list[tuple[OutputMetrics, OutputMetrics]] = []
     for path in paths:
-        for name, metrics in evaluate_comparison(path).items():
+        case_metrics = evaluate_comparison(path)
+        paired.append((case_metrics["baseline"], case_metrics["relay"]))
+        for name, metrics in case_metrics.items():
             totals[name].append(metrics)
 
     summaries = {}
@@ -188,6 +202,25 @@ def evaluate_batch(directory: Path) -> dict[str, BatchMetrics]:
             rated_cases=len(rated),
             mean_continuation_rating=sum(rated) / len(rated) if rated else None,
         )
+    rated_pairs = [
+        (baseline.continuation_rating, relay.continuation_rating)
+        for baseline, relay in paired
+        if baseline.continuation_rating is not None
+        and relay.continuation_rating is not None
+    ]
+    rating_deltas = [relay - baseline for baseline, relay in rated_pairs]
+    summaries["paired"] = PairedBatchMetrics(
+        cases=len(paired),
+        mean_decision_recall_delta=sum(
+            relay.decision_recall - baseline.decision_recall
+            for baseline, relay in paired
+        ) / len(paired),
+        rated_pairs=len(rated_pairs),
+        mean_rating_delta=(sum(rating_deltas) / len(rating_deltas)) if rating_deltas else None,
+        relay_rating_wins=sum(delta > 0 for delta in rating_deltas),
+        rating_ties=sum(delta == 0 for delta in rating_deltas),
+        relay_rating_losses=sum(delta < 0 for delta in rating_deltas),
+    )
     return summaries
 
 
@@ -196,14 +229,22 @@ def _format_rate(value: float | None) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python -m tools.evaluate_comparison <labeled-fixture.json>")
+    parser = argparse.ArgumentParser(
+        description="Compare conventional summaries and Relay handoffs against labels."
+    )
+    parser.add_argument(
+        "path",
+        type=Path,
+        help="A labeled fixture JSON file or a directory of comparison cases.",
+    )
+    args = parser.parse_args()
     try:
-        path = Path(sys.argv[1])
+        path = args.path
         if path.is_dir():
             summaries = evaluate_batch(path)
             print("Batch comparison; token counts remain approximate char/4 estimates.")
-            for name, result in summaries.items():
+            for name in ("baseline", "relay"):
+                result = summaries[name]
                 print(
                     f"{name}: cases={result.cases}, mean_decision_recall="
                     f"{result.mean_decision_recall:.1%}, unsupported_claims="
@@ -216,6 +257,21 @@ def main() -> None:
                     f"{result.mean_continuation_rating if result.mean_continuation_rating is not None else 'not rated'} "
                     f"({result.rated_cases} cases)"
                 )
+            paired = summaries["paired"]
+            mean_rating = (
+                f"{paired.mean_rating_delta:+.2f}"
+                if paired.mean_rating_delta is not None
+                else "n/a"
+            )
+            print(
+                f"paired: cases={paired.cases}, mean_decision_recall_delta="
+                f"{paired.mean_decision_recall_delta:+.1%}, rated_pairs={paired.rated_pairs}, "
+                f"mean_rating_delta={mean_rating}"
+            )
+            print(
+                f"paired rating outcomes: Relay wins={paired.relay_rating_wins}, "
+                f"ties={paired.rating_ties}, losses={paired.relay_rating_losses}"
+            )
             return
         metrics = evaluate_comparison(path)
     except ValueError as exc:
