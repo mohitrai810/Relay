@@ -56,7 +56,9 @@ models, and requests only models that support Relay's structured output. You
 can instead pass a model ID ending in `:free`; Relay refuses IDs that do not
 indicate free mode. `relay memory models --provider openrouter` lists
 currently zero-price `:free` chat models that advertise structured-output
-support. Availability and rate limits can change; no paid fallback is allowed.
+support. Relay enables OpenRouter's JSON response-healing plugin and still
+validates every response locally against its schema and source citations.
+Availability and rate limits can change; no paid fallback is allowed.
 The request is sent to OpenRouter and its selected model provider, so review
 that provider's data-handling terms before sending private conversation text.
 See [OpenRouter free models](https://openrouter.ai/openrouter/free) and the
