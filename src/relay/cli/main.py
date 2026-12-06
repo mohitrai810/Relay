@@ -1,5 +1,6 @@
 
 import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
@@ -221,6 +222,10 @@ def list_sources(
                 f"{source.platform}  {source.source_url}  [{source.status}]  "
                 f"ID: {source.id}"
             )
+            if source.last_checked_at:
+                typer.echo(f"  Last checked: {source.last_checked_at.isoformat()}")
+            if source.last_error:
+                typer.echo(f"  Last error: {source.last_error}")
 
 
 def _delete_source_data(session, source: ConversationSource) -> None:
@@ -323,6 +328,8 @@ def _fetch_sources(project: str, source_ids: set[str] | None = None):
                 snapshot.content_hash = hashlib.sha256(page.body).hexdigest()
                 snapshot.body = page.body
                 source.status = "fetched"
+                source.last_checked_at = datetime.now(timezone.utc)
+                source.last_error = None
                 session.commit()
                 typer.echo(
                     f"Fetched {source.platform} source {source.id} "
@@ -333,6 +340,8 @@ def _fetch_sources(project: str, source_ids: set[str] | None = None):
                 failed_source = session.get(ConversationSource, source_id)
                 if failed_source is not None:
                     failed_source.status = "fetch_failed"
+                    failed_source.last_checked_at = datetime.now(timezone.utc)
+                    failed_source.last_error = str(exc)[:2000]
                     session.commit()
                 failures += 1
                 typer.echo(f"Could not fetch {source_id}: {exc}", err=True)
@@ -391,6 +400,7 @@ def _parse_sources(project: str, source_ids: set[str] | None = None):
                     session, source, normalized, snapshot.content_hash,
                     parser_version=adapter.parser_version,
                 )
+                source.last_error = None
                 session.commit()
                 state = "imported" if changed else "already current"
                 typer.echo(
@@ -402,6 +412,7 @@ def _parse_sources(project: str, source_ids: set[str] | None = None):
                 failed_source = session.get(ConversationSource, source_id)
                 if failed_source is not None:
                     failed_source.status = "parse_failed"
+                    failed_source.last_error = f"Parse failed: {exc}"[:2000]
                     session.commit()
                 failures += 1
                 typer.echo(f"Could not parse source {source.id}: {exc}", err=True)

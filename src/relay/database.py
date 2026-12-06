@@ -36,6 +36,7 @@ def initialize_database():
     _ensure_assertion_state_columns(engine)
     _ensure_repository_evidence_line_columns(engine)
     _ensure_conversation_parser_version_column(engine)
+    _ensure_source_diagnostic_columns(engine)
     engine.dispose()
 
 
@@ -78,3 +79,18 @@ def _ensure_conversation_parser_version_column(engine):
             connection.execute(
                 text("ALTER TABLE conversations ADD COLUMN parser_version VARCHAR(64)")
             )
+
+
+def _ensure_source_diagnostic_columns(engine):
+    """Add nullable source check diagnostics to databases created by older builds."""
+    columns = {column["name"] for column in inspect(engine).get_columns("conversation_sources")}
+    additions = {
+        "last_checked_at": "DATETIME",
+        "last_error": "TEXT",
+    }
+    with engine.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(
+                    text(f"ALTER TABLE conversation_sources ADD COLUMN {name} {definition}")
+                )

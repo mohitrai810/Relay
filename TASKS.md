@@ -29,7 +29,8 @@ early CLI foundation, not a validated continuity product.
   HTTPS with verified certificates, public-IP DNS validation and pinned IP
   connections. It stores the latest local snapshot; it does not parse chats.
   Failed fetch attempts are recorded as `fetch_failed` for review and can be
-  retried with the same command.
+  retried with the same command. Source records retain the last check time and
+  bounded error detail so failures remain visible in `source list`.
 - `RELAY_CA_BUNDLE` optionally adds an approved PEM CA bundle to the default
   trust roots for networks using corporate TLS inspection. Certificate and
   hostname verification remain required; errors explain how to configure the
