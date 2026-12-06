@@ -1,12 +1,17 @@
 import os
+import hashlib
 import subprocess
 
 import pytest
 
-from relay.repository import RepositoryInspectionError, inspect_repository
+from relay.repository import (
+    RepositoryInspectionError,
+    inspect_repository,
+    inspect_repository_file,
+)
 from relay.cli.main import app
 from relay.database import Base
-from relay.models import Project, RepositorySnapshot
+from relay.models import Project, RepositoryFileEvidence, RepositorySnapshot
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
@@ -62,6 +67,34 @@ def test_inspection_rejects_non_repository(tmp_path):
         inspect_repository(tmp_path)
 
 
+def test_file_evidence_hashes_selected_utf8_file_without_returning_contents(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    selected = root / "README.md"
+    body = "Rollback checklist\nKeep the prior release.\n"
+    selected.write_text(body, encoding="utf-8")
+    stored_bytes = selected.read_bytes()
+
+    evidence = inspect_repository_file(root, "README.md", ["README.md"])
+
+    assert evidence.file_path == "README.md"
+    assert evidence.content_hash == hashlib.sha256(stored_bytes).hexdigest()
+    assert evidence.size_bytes == len(stored_bytes)
+    assert evidence.line_count == 2
+    assert not hasattr(evidence, "content")
+
+
+@pytest.mark.parametrize("relative_path", ["../outside.txt", ".env", ".env.production", "id_rsa"])
+def test_file_evidence_rejects_traversal_and_credential_files(tmp_path, relative_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".env").write_text("secret", encoding="utf-8")
+    (root / "id_rsa").write_text("private key", encoding="utf-8")
+
+    with pytest.raises(RepositoryInspectionError):
+        inspect_repository_file(root, relative_path, [relative_path])
+
+
 def test_repo_inspect_command_persists_local_evidence(tmp_path, monkeypatch):
     root = tmp_path / "repo"
     root.mkdir()
@@ -89,4 +122,44 @@ def test_repo_inspect_command_persists_local_evidence(tmp_path, monkeypatch):
         assert evidence is not None
         assert evidence.head_commit
         assert evidence.files == ["README.md"]
+    engine.dispose()
+
+
+def test_repo_evidence_command_stores_hash_not_file_text(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "--quiet")
+    _git(root, "config", "user.email", "relay-test@example.invalid")
+    _git(root, "config", "user.name", "Relay Test")
+    secret_sentinel = "PRIVATE-CONTENT-MUST-NOT-LEAK"
+    (root / "rollback.py").write_text(f"# {secret_sentinel}\npass\n", encoding="utf-8")
+    _git(root, "add", "rollback.py")
+    _git(root, "commit", "--quiet", "-m", "initial")
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as setup:
+        setup.add(Project(name="Repo file evidence CLI"))
+        setup.commit()
+    monkeypatch.setattr("relay.cli.main.initialize_database", lambda: None)
+    monkeypatch.setattr("relay.cli.main.get_session_factory", lambda: lambda: Session(engine))
+
+    runner = CliRunner()
+    inspected = runner.invoke(
+        app, ["repo", "inspect", str(root), "--project", "Repo file evidence CLI"]
+    )
+    assert inspected.exit_code == 0, inspected.output
+    result = runner.invoke(
+        app, ["repo", "evidence", "rollback.py", "--project", "Repo file evidence CLI"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert secret_sentinel not in result.output
+    assert "File content was not stored or printed." in result.output
+    with Session(engine) as session:
+        evidence = session.scalar(select(RepositoryFileEvidence))
+        assert evidence is not None
+        assert evidence.file_path == "rollback.py"
+        assert evidence.content_hash
+        assert evidence.size_bytes > 0
     engine.dispose()

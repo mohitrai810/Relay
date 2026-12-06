@@ -8,7 +8,7 @@ from relay.cli.main import app
 from relay.compiler import compile_handoff
 from relay.database import Base
 from relay.memory import create_assertion, supersede_assertion, update_assertion_state
-from relay.models import Project, RepositorySnapshot
+from relay.models import Project, RepositoryFileEvidence, RepositorySnapshot
 
 
 @pytest.fixture
@@ -124,15 +124,25 @@ def test_handoff_excludes_superseded_memory(compiler_db):
 
 def test_handoff_includes_read_only_repository_evidence(compiler_db):
     session, project = compiler_db
+    snapshot = RepositorySnapshot(
+        project_id=project.id,
+        repository_path="C:/work/demo",
+        head_commit="a" * 40,
+        branch="main",
+        changed_files=["src/rollback.py"],
+        files=["src/rollback.py", "src/rollback_safety.py", "README.md"],
+        inspected_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+    )
+    session.add(snapshot)
+    session.flush()
     session.add(
-        RepositorySnapshot(
+        RepositoryFileEvidence(
             project_id=project.id,
-            repository_path="C:/work/demo",
-            head_commit="a" * 40,
-            branch="main",
-            changed_files=["src/rollback.py"],
-            files=["src/rollback.py", "src/rollback_safety.py", "README.md"],
-            inspected_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+            repository_snapshot_id=snapshot.id,
+            file_path="src/rollback_safety.py",
+            content_hash="b" * 64,
+            size_bytes=24,
+            line_count=2,
         )
     )
 
@@ -145,6 +155,8 @@ def test_handoff_includes_read_only_repository_evidence(compiler_db):
     assert "`src/rollback\\_safety.py`" in result.markdown
     assert "file contents were not read" in result.markdown
     assert "did not run tests" in result.markdown
+    assert "User-selected file evidence (SHA-256 only; file content not stored)" in result.markdown
+    assert "`src/rollback\\_safety.py` sha256=`" + "b" * 64 in result.markdown
 
 
 def test_handoff_marks_repository_state_unknown_without_inspection(compiler_db):

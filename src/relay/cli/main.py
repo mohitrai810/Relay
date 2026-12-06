@@ -18,9 +18,14 @@ from relay.models import (
     ProjectAssertion,
     AssertionSupersession,
     RepositorySnapshot,
+    RepositoryFileEvidence,
     SourceSnapshot,
 )
-from relay.repository import RepositoryInspectionError, inspect_repository
+from relay.repository import (
+    RepositoryInspectionError,
+    inspect_repository,
+    inspect_repository_file,
+)
 from relay.memory import (
     create_assertion,
     find_conflict_candidates,
@@ -669,6 +674,60 @@ def inspect_repo(
         if len(snapshot.changed_files) > 20:
             typer.echo(f"  ... and {len(snapshot.changed_files) - 20} more changed paths")
         typer.echo("No files were read or changed; no tests or commands from the repository were run.")
+
+
+@repo_app.command("evidence")
+def record_repo_file_evidence(
+    file_path: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+):
+    """Record hash-only evidence for one explicitly selected text file."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        snapshot = session.scalar(
+            select(RepositorySnapshot)
+            .where(RepositorySnapshot.project_id == target.id)
+            .order_by(RepositorySnapshot.inspected_at.desc())
+            .limit(1)
+        )
+        if snapshot is None:
+            raise typer.BadParameter("Run 'repo inspect' for this project before recording file evidence.")
+        try:
+            evidence = inspect_repository_file(
+                Path(snapshot.repository_path), file_path, snapshot.files
+            )
+        except RepositoryInspectionError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        record = session.scalar(
+            select(RepositoryFileEvidence).where(
+                RepositoryFileEvidence.repository_snapshot_id == snapshot.id,
+                RepositoryFileEvidence.file_path == evidence.file_path,
+            )
+        )
+        if record is None:
+            record = RepositoryFileEvidence(
+                project_id=target.id,
+                repository_snapshot_id=snapshot.id,
+                file_path=evidence.file_path,
+                content_hash=evidence.content_hash,
+                size_bytes=evidence.size_bytes,
+                line_count=evidence.line_count,
+            )
+            session.add(record)
+        else:
+            record.content_hash = evidence.content_hash
+            record.size_bytes = evidence.size_bytes
+            record.line_count = evidence.line_count
+        session.commit()
+        typer.echo(f"File evidence recorded: {record.id}")
+        typer.echo(f"Path: {record.file_path}")
+        typer.echo(f"SHA-256: {record.content_hash}")
+        typer.echo(f"Size: {record.size_bytes} bytes; lines: {record.line_count}")
+        typer.echo("File content was not stored or printed.")
 
 
 @project_app.command("create")

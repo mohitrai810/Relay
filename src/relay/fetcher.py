@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import http.client
 import ipaddress
+import os
 import socket
 import ssl
 import time
@@ -18,6 +19,23 @@ TOTAL_TIMEOUT_SECONDS = 30
 
 class FetchError(Exception):
     """A share page could not be fetched under Relay's safety rules."""
+
+
+def _create_ssl_context() -> ssl.SSLContext:
+    """Create a verifying context with optional additive corporate CA roots."""
+    context = ssl.create_default_context()
+    ca_bundle = os.environ.get("RELAY_CA_BUNDLE", "").strip()
+    if ca_bundle:
+        try:
+            context.load_verify_locations(cafile=ca_bundle)
+        except (OSError, ssl.SSLError, ValueError) as exc:
+            raise FetchError(
+                "RELAY_CA_BUNDLE must point to a readable PEM certificate bundle. "
+                "TLS certificate verification remains enabled."
+            ) from exc
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+        raise FetchError("TLS certificate and hostname verification must remain enabled.")
+    return context
 
 
 @dataclass(frozen=True)
@@ -81,8 +99,8 @@ def fetch_shared_page(url: str) -> FetchedPage:
     parsed = urlsplit(cleaned)
     host = parsed.hostname.lower().rstrip(".")
     port = parsed.port or 443
+    context = _create_ssl_context()
     addresses = _resolve_public_addresses(host, port)
-    context = ssl.create_default_context()
     connection = _PinnedHTTPSConnection(
         host,
         port,
@@ -144,6 +162,12 @@ def fetch_shared_page(url: str) -> FetchedPage:
         return FetchedPage(200, content_type, b"".join(chunks))
     except FetchError:
         raise
+    except ssl.SSLCertVerificationError as exc:
+        raise FetchError(
+            "TLS certificate verification failed. If this network uses approved TLS "
+            "inspection, set RELAY_CA_BUNDLE to the organization's PEM CA bundle. "
+            "Verification remains enabled."
+        ) from exc
     except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
         raise FetchError(f"Secure retrieval failed: {exc}") from exc
     finally:

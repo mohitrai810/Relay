@@ -17,6 +17,10 @@ early CLI foundation, not a validated continuity product.
 - `relay source fetch --project <name-or-id>` retrieves bounded HTML using
   HTTPS with verified certificates, public-IP DNS validation and pinned IP
   connections. It stores the latest local snapshot; it does not parse chats.
+- `RELAY_CA_BUNDLE` optionally adds an approved PEM CA bundle to the default
+  trust roots for networks using corporate TLS inspection. Certificate and
+  hostname verification remain required; errors explain how to configure the
+  bundle without exposing its contents.
 - Provider-neutral conversation and message models now preserve message order,
   provider message IDs, parent references, timestamps and metadata. The
   persistence service replaces a source's normalized messages only when its
@@ -57,6 +61,10 @@ early CLI foundation, not a validated continuity product.
   repository's HEAD, branch, working-tree changes, and non-ignored file paths
   as local evidence. It runs fixed, read-only Git queries, refuses subdirectory
   paths, does not read project files, and makes no claims about test results.
+- `relay repo evidence <relative-file> --project <name-or-id>` fingerprints one
+  explicitly selected UTF-8 file from that inventory. Credential-like/binary
+  files, outside paths, and files over 2 MiB are refused. Only hash, byte count,
+  and line count are stored; matched fingerprints can appear in handoffs.
 - Handoffs include the latest repository snapshot, task-matched path names,
   and an explicit statement that inspection did not run tests. Missing repo
   evidence is labeled unknown.
@@ -76,14 +84,16 @@ early CLI foundation, not a validated continuity product.
 1. Validate the ChatGPT adapter with an explicitly authorized public share page
    whose HTML contains transcript content; the supplied link returned a
    metadata-only shell, which Relay now reports without attempting a bypass.
-2. Expand extraction evaluation to a manually labeled real-project fixture
+2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle;
+   current tests verify the configuration path and strict verification offline.
+3. Expand extraction evaluation to a manually labeled real-project fixture
    and reduce false positives before enabling model suggestions.
-3. Run a beta with 5–10 developers; compare handoffs with conventional summaries
+4. Run a beta with 5–10 developers; compare handoffs with conventional summaries
    at equal budgets and measure decision recall, false-completion rate, and
    continuation quality.
-4. Add a configured, schema-validated model extractor only after the fixture is
+5. Add a configured, schema-validated model extractor only after the fixture is
    strong enough to measure; all model results must remain reviewable proposals.
-5. Replace keyword ranking and rough size estimates with evaluated retrieval
+6. Replace keyword ranking and rough size estimates with evaluated retrieval
    and target-model tokenization when a supported tokenizer is selected.
 
 Never disable TLS verification or bypass authentication, private access

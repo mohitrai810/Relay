@@ -14,6 +14,7 @@ from relay.models import (
     ConversationSource,
     Project,
     ProjectAssertion,
+    RepositoryFileEvidence,
     RepositorySnapshot,
 )
 
@@ -118,6 +119,21 @@ def _repository_evidence(session: Session, project: Project, task_terms: set[str
         lines.extend(f"- `{safe_path(path)}`" for _score, path in relevant[:8])
     elif not changed:
         lines.append("No path names matched the task terms.")
+    recorded_files = session.scalars(
+        select(RepositoryFileEvidence)
+        .where(RepositoryFileEvidence.repository_snapshot_id == snapshot.id)
+        .order_by(RepositoryFileEvidence.file_path)
+    ).all()
+    evidence_matches = [item for item in recorded_files if task_terms & _terms(
+        item.file_path.replace("_", " ").replace("/", " ").replace("\\", " ").replace(".", " ")
+    )]
+    if evidence_matches:
+        lines.extend(["User-selected file evidence (SHA-256 only; file content not stored):"])
+        lines.extend(
+            f"- `{safe_path(item.file_path)}` sha256=`{item.content_hash}` "
+            f"({item.size_bytes} bytes, {item.line_count} lines)"
+            for item in evidence_matches[:8]
+        )
     lines.extend(
         [
             "Inspection is read-only; it did not run tests and does not establish implementation or validation success.",
