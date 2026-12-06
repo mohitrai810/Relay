@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import hashlib
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -30,6 +31,67 @@ _COPIED_PAGE_DATE = re.compile(
     r"^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}$",
     re.IGNORECASE,
 )
+_MESSAGE_BLOCK_TAGS = frozenset({"article", "blockquote", "div", "li", "ol", "p", "pre", "table", "ul", "br", "hr"})
+_VOID_HTML_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+
+
+class _RenderedShareHTMLParser(HTMLParser):
+    """Extract provider message containers from a saved, rendered share page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.messages: list[NormalizedMessage] = []
+        self._role: str | None = None
+        self._parts: list[str] = []
+        self._depth = 0
+        self._suppressed = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        marker = attributes.get("data-testid")
+        if self._role is None and marker in {"user-message", "assistant-message"}:
+            self._role = "user" if marker == "user-message" else "assistant"
+            self._parts = []
+            self._depth = 1
+            self._suppressed = 0
+            return
+        if self._role is None:
+            return
+        self._depth += 0 if tag in _VOID_HTML_TAGS else 1
+        classes = set((attributes.get("class") or "").split())
+        if self._suppressed:
+            self._suppressed += 0 if tag in _VOID_HTML_TAGS else 1
+        elif "sr-only" in classes:
+            self._suppressed = 0 if tag in _VOID_HTML_TAGS else 1
+        if self._suppressed == 0 and tag in _MESSAGE_BLOCK_TAGS:
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._role is None:
+            return
+        if self._suppressed and tag not in _VOID_HTML_TAGS:
+            self._suppressed -= 1
+        if tag not in _VOID_HTML_TAGS:
+            self._depth -= 1
+        if self._suppressed == 0 and tag in _MESSAGE_BLOCK_TAGS:
+            self._parts.append("\n")
+        if self._depth <= 0:
+            content = re.sub(r"\n[ \t]*\n+", "\n\n", "".join(self._parts)).strip()
+            if content:
+                self.messages.append(NormalizedMessage(
+                    role=self._role,
+                    content=content,
+                    sequence=len(self.messages),
+                    metadata={"source_format": "provider_saved_share_html"},
+                ))
+            self._role = None
+            self._parts = []
+            self._depth = 0
+            self._suppressed = 0
+
+    def handle_data(self, data: str) -> None:
+        if self._role is not None and self._suppressed == 0:
+            self._parts.append(data)
 
 
 class ChatGPTTranscriptError(ValueError):
@@ -45,7 +107,7 @@ class TranscriptImportStats:
 
 
 def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, int]:
-    """Extract role-labeled messages from copied provider page text for review as a file."""
+    """Extract provider messages from copied text or a saved rendered HTML page."""
     if len(data) > MAX_TRANSCRIPT_BYTES:
         raise ChatGPTTranscriptError("Transcript exceeds the 10 MiB import limit.")
     match = detect_source_url(source_url.strip())
@@ -57,16 +119,22 @@ def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, in
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ChatGPTTranscriptError("Copied page text must be UTF-8.") from exc
+    is_rendered_html = 'data-testid="user-message"' in text and 'data-testid="assistant-message"' in text
     if re.search(r"\bMessage collapsed\b", text, re.IGNORECASE):
         raise ChatGPTTranscriptError(
             "The share page has collapsed messages. Expand them in the browser, copy again, and retry."
         )
 
+    messages: list[NormalizedMessage] = []
+    if is_rendered_html:
+        parser = _RenderedShareHTMLParser()
+        parser.feed(text)
+        parser.close()
+        messages = parser.messages
+
     role: str | None = None
     inline_text: str | None = None
     chunks: list[str] = []
-    messages: list[NormalizedMessage] = []
-
     def finish() -> None:
         nonlocal chunks
         content_lines = list(chunks)
@@ -86,7 +154,7 @@ def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, in
             ))
         chunks = []
 
-    for raw_line in text.splitlines():
+    for raw_line in (() if is_rendered_html else text.splitlines()):
         line = raw_line.strip()
         marker = _COPIED_PAGE_ROLE_LINE.fullmatch(raw_line)
         if marker:
@@ -103,7 +171,8 @@ def render_copied_page_transcript(data: bytes, source_url: str) -> tuple[str, in
             # Browser navigation and page chrome may precede the first message.
             continue
         chunks.append(raw_line)
-    finish()
+    if not is_rendered_html:
+        finish()
 
     if not messages:
         raise ChatGPTTranscriptError(

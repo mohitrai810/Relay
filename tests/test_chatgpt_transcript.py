@@ -94,6 +94,31 @@ def test_page_copy_preparation_skips_chrome_and_removes_duplicate_inline_text():
     )
 
 
+def test_saved_share_html_uses_provider_message_containers_and_omits_hidden_labels():
+    saved_html = b"""<!doctype html><html><body>
+    <div data-testid="user-message"><div><p>Keep TLS enabled.</p></div></div>
+    <div data-testid="assistant-message">
+      <h3 class="sr-only">Claude responded: Hidden duplicate heading</h3>
+      <div><p>Understood &amp; recorded.</p><pre>verify --strict</pre></div>
+    </div></body></html>"""
+    rendered, count = render_copied_page_transcript(
+        saved_html, "https://claude.ai/share/example"
+    )
+    assert count == 2
+    assert rendered == (
+        "You said:\nKeep TLS enabled.\n\n"
+        "Claude responded:\nUnderstood & recorded.\n\nverify --strict\n"
+    )
+
+
+def test_saved_share_html_rejects_collapsed_messages():
+    saved_html = b"""<div data-testid="user-message">partial</div>
+    <span>Message collapsed</span>
+    <div data-testid="assistant-message">reply</div>"""
+    with pytest.raises(ChatGPTTranscriptError, match="collapsed messages"):
+        render_copied_page_transcript(saved_html, "https://claude.ai/share/example")
+
+
 @pytest.mark.parametrize("copied_page,match", [
     (b"Usage: relay conversation import-transcript\nInvalid value: no labels", "No conversation role labels"),
     (b"You said: prompt\nMessage collapsed Show more\n", "collapsed messages"),
