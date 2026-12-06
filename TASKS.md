@@ -51,7 +51,9 @@ early CLI foundation, not a validated continuity product.
   that version changes.
 - `relay source import --project <name-or-id>` runs fetch then parse as one
   workflow. If any fetch fails it stops before parsing, preventing stale local
-  snapshots from being treated as new imports.
+  snapshots from being treated as new imports. It skips recognized providers
+  without a registered parser before network access; mixed projects still
+  import providers with implemented parsers.
 - `relay conversation list` and `relay conversation show <id>` let users review
   parsed messages, content hashes, source links and message IDs for evidence.
 - `relay conversation search <terms> --project <name-or-id>` searches imported

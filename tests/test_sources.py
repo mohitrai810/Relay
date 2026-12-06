@@ -344,6 +344,56 @@ def test_source_import_fetches_and_parses_in_one_command(tmp_path, monkeypatch):
         assert session.scalar(select(func.count()).select_from(ConversationMessage)) == message_count
 
 
+def test_source_import_skips_providers_without_registered_parsers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Unsupported import"]).exit_code == 0
+    assert runner.invoke(
+        app,
+        ["source", "add", "https://claude.ai/share/no-parser", "--project", "Unsupported import"],
+    ).exit_code == 0
+
+    def unexpected_fetch(_url):
+        raise AssertionError("An unsupported provider URL must not be fetched by import")
+
+    monkeypatch.setattr("relay.cli.main.fetch_shared_page", unexpected_fetch)
+    result = runner.invoke(app, ["source", "import", "--project", "Unsupported import"])
+
+    assert result.exit_code == 1
+    assert "no verified parser is registered" in result.output
+    assert "no network requests were made" in result.output
+    listed = runner.invoke(app, ["source", "list", "--project", "Unsupported import"])
+    assert "[pending]" in listed.output
+
+
+def test_source_import_processes_supported_links_and_skips_unsupported(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    fixture = Path(__file__).parent / "fixtures" / "chatgpt_share_synthetic.html"
+    body = fixture.read_bytes()
+    urls = [
+        "https://chatgpt.com/share/supported",
+        "https://gemini.google.com/share/not-implemented",
+    ]
+    assert runner.invoke(app, ["project", "create", "Mixed import"]).exit_code == 0
+    assert runner.invoke(app, ["source", "add", *urls, "--project", "Mixed import"]).exit_code == 0
+    fetched_urls = []
+
+    def fetch(url):
+        fetched_urls.append(url)
+        return FetchedPage(status_code=200, content_type="text/html", body=body)
+
+    monkeypatch.setattr("relay.cli.main.fetch_shared_page", fetch)
+    result = runner.invoke(app, ["source", "import", "--project", "Mixed import"])
+
+    assert result.exit_code == 0, result.output
+    assert fetched_urls == [urls[0]]
+    assert "Skipping gemini source" in result.output
+    conversations = runner.invoke(app, ["conversation", "list", "--project", "Mixed import"])
+    assert conversations.exit_code == 0, conversations.output
+    assert "2 messages" in conversations.output
+
+
 def test_conversation_search_is_project_scoped_and_requires_all_terms(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     runner = CliRunner()
