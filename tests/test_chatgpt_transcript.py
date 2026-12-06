@@ -111,12 +111,17 @@ def test_saved_share_html_uses_provider_message_containers_and_omits_hidden_labe
     )
 
 
-def test_saved_share_html_rejects_collapsed_messages():
-    saved_html = b"""<div data-testid="user-message">partial</div>
-    <span>Message collapsed</span>
+def test_saved_share_html_extracts_full_message_when_ui_marks_it_collapsed():
+    saved_html = b"""<div data-testid="user-message"><p>Complete message body.</p></div>
+    <span>Message collapsed</span><button>Show more</button>
     <div data-testid="assistant-message">reply</div>"""
-    with pytest.raises(ChatGPTTranscriptError, match="collapsed messages"):
-        render_copied_page_transcript(saved_html, "https://claude.ai/share/example")
+    rendered, count = render_copied_page_transcript(
+        saved_html, "https://claude.ai/share/example"
+    )
+    assert count == 2
+    assert "Message collapsed" not in rendered
+    assert "Show more" not in rendered
+    assert "Complete message body." in rendered
 
 
 @pytest.mark.parametrize("copied_page,match", [
