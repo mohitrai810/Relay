@@ -30,9 +30,10 @@ budget. This is an experiment, not a claim that Relay is already better.
 4. Generate a blinded packet with `tools.prepare_study`; give the reviewer only
    the blind packet. Keep its answer key separate until ratings are complete.
 5. Ask a reviewer unfamiliar with the source to rate A and B from 1 (poor) to
-   5 (excellent) for usefulness to a fresh session. Ask them to note missing
-   critical state, misleading completion claims, unclear evidence, and
-   redundant clarification questions.
+   5 (excellent) for usefulness to a fresh session. The blind packet provides
+   fields for missing critical state, misleading completion claims, unclear
+   evidence, and redundant clarification questions; retain those notes when
+   ratings are merged back into the local fixture.
 6. Independently score decision/constraint recall, false completion claims,
    evidence validity, stale-state leakage, content token count and task
    continuation quality. Preserve per-case results; aggregate only after

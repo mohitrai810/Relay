@@ -46,6 +46,15 @@ def test_blind_packet_keeps_mapping_in_a_separate_file(tmp_path):
     assert "baseline" not in packet["outputs"]
     assert "relay" not in packet["outputs"]
     assert all(output["continuation_rating"] is None for output in packet["outputs"].values())
+    assert all(
+        set(output["review_notes"]) == {
+            "missing_critical_state",
+            "misleading_completion_claims",
+            "unclear_evidence",
+            "redundant_clarification_questions",
+        }
+        for output in packet["outputs"].values()
+    )
     with pytest.raises(FileExistsError):
         prepare_blind_packet(FIXTURE, tmp_path / "blind", seed=12)
 
@@ -55,6 +64,7 @@ def test_blind_ratings_merge_back_by_private_answer_key(tmp_path):
     packet = json.loads(packet_path.read_text(encoding="utf-8"))
     packet["outputs"]["A"]["continuation_rating"] = 4
     packet["outputs"]["B"]["continuation_rating"] = 2
+    packet["outputs"]["A"]["review_notes"]["missing_critical_state"] = "Missed the TLS condition."
     packet_path.write_text(json.dumps(packet), encoding="utf-8")
     key = json.loads(key_path.read_text(encoding="utf-8"))
     output_path = tmp_path / "rated.json"
@@ -64,5 +74,17 @@ def test_blind_ratings_merge_back_by_private_answer_key(tmp_path):
     rated = json.loads(output_path.read_text(encoding="utf-8"))
     for label, system in key["mapping"].items():
         assert rated["outputs"][system]["continuation_rating"] == packet["outputs"][label]["continuation_rating"]
+        assert rated["outputs"][system]["review_notes"] == packet["outputs"][label]["review_notes"]
     with pytest.raises(FileExistsError):
         merge_blind_ratings(packet_path, key_path, FIXTURE, output_path)
+
+
+def test_blind_rating_merge_rejects_non_text_review_notes(tmp_path):
+    packet_path, key_path = prepare_blind_packet(FIXTURE, tmp_path / "blind", seed=12)
+    packet = json.loads(packet_path.read_text(encoding="utf-8"))
+    for output in packet["outputs"].values():
+        output["continuation_rating"] = 3
+    packet["outputs"]["A"]["review_notes"]["unclear_evidence"] = ["not text"]
+    packet_path.write_text(json.dumps(packet), encoding="utf-8")
+    with pytest.raises(ValueError, match="review_notes fields must be text"):
+        merge_blind_ratings(packet_path, key_path, FIXTURE, tmp_path / "rated.json")
