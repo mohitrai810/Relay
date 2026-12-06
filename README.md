@@ -13,10 +13,17 @@ contained only metadata, so live transcript compatibility remains unverified.
 Claude and Gemini URL detection exists, but parsing those providers is not
 implemented.
 
+If a fetched ChatGPT page has no transcript markup, `source parse` reports that
+the HTML may be a metadata-only or client-rendered response and marks the
+source `parse_failed`. Relay does not execute page scripts or bypass access
+controls; use a transcript-bearing public page or the local JSON importer.
+
 Project memory separates accepted user-confirmed items from reviewable
 proposals. Deterministic phrase extraction creates evidence-linked proposals
 and never accepts them automatically. The task-aware handoff compiler uses
 reviewed project memory, task relevance, and optional read-only Git evidence.
+Review acceptance is separate from implementation and validation status;
+positive implementation and test states require evidence references.
 Repository inspection records the commit, branch, changed paths, and path-name
 matches; it does not read repository files or claim tests passed. See
 `TASKS.md` for the current implementation status and next steps.
@@ -28,7 +35,16 @@ Python 3.11 or newer is required.
 ```powershell
 python -m pip install -e ".[dev]"
 relay --help
+python -m tools.evaluate_extraction
+python -m tools.evaluate_conflicts
+python -m tools.evaluate_handoff
 ```
+
+The extraction evaluation uses a small manually labeled synthetic fixture. It
+is a regression aid, not evidence of performance on real project conversations.
+The conflict evaluation is also synthetic and is not a real-world accuracy measure.
+The handoff evaluator checks a synthetic task at 4,000 tokens for required
+memory coverage and excluded proposals; it does not replace a developer study.
 
 ## CLI
 
@@ -46,6 +62,7 @@ relay conversation show <conversation-id> --project Migrato
 relay memory add --project Migrato --kind constraint --text "Keep rollback available"
 relay memory extract --project Migrato
 relay memory list --project Migrato
+relay memory state <memory-id> --project Migrato --validation-state passed --validation-ref "pytest run 42"
 relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
 relay repo inspect . --project Migrato

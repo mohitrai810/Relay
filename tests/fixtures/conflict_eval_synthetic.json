@@ -1,0 +1,54 @@
+{
+  "description": "Synthetic manually labeled assertion pairs for conflict-detector evaluation; not a real-project benchmark.",
+  "pairs": [
+    {
+      "kind_a": "constraint",
+      "a": "TLS certificate verification must remain enabled.",
+      "kind_b": "constraint",
+      "b": "TLS certificate verification must be disabled.",
+      "conflict": true
+    },
+    {
+      "kind_a": "constraint",
+      "a": "Always encrypt local backups.",
+      "kind_b": "constraint",
+      "b": "Never encrypt local backups.",
+      "conflict": true
+    },
+    {
+      "kind_a": "decision",
+      "a": "Allow HTTP redirects for public links.",
+      "kind_b": "decision",
+      "b": "Do not allow HTTP redirects for public links.",
+      "conflict": true
+    },
+    {
+      "kind_a": "constraint",
+      "a": "TLS verification must remain enabled.",
+      "kind_b": "constraint",
+      "b": "TLS verification should always remain enabled.",
+      "conflict": false
+    },
+    {
+      "kind_a": "constraint",
+      "a": "TLS verification must remain enabled.",
+      "kind_b": "constraint",
+      "b": "Database backups must be encrypted.",
+      "conflict": false
+    },
+    {
+      "kind_a": "constraint",
+      "a": "TLS verification must remain enabled.",
+      "kind_b": "decision",
+      "b": "TLS verification must be disabled.",
+      "conflict": false
+    },
+    {
+      "kind_a": "constraint",
+      "a": "TLS verification must remain enabled.",
+      "kind_b": "constraint",
+      "b": "TLS verification should be disabled only in the sandbox.",
+      "conflict": false
+    }
+  ]
+}

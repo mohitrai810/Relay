@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from relay.cli.main import app
 from relay.compiler import compile_handoff
 from relay.database import Base
-from relay.memory import create_assertion, supersede_assertion
+from relay.memory import create_assertion, supersede_assertion, update_assertion_state
 from relay.models import Project, RepositorySnapshot
 
 
@@ -60,6 +60,9 @@ def test_handoff_includes_mandatory_constraints_and_relevant_memory(compiler_db)
 
     assert result.included_assertion_ids == (constraint.id, relevant.id)
     assert "Never disable TLS" in result.markdown
+    assert "Implementation state: `unknown`" in result.markdown
+    assert "validation state: `not_run`" in result.markdown
+    assert "Accepted means reviewed, not implemented" in result.markdown
     assert "previous rollback attempt failed" in result.markdown
     assert "dashboard color" not in result.markdown
     assert "not been reviewed" not in result.markdown
@@ -151,6 +154,30 @@ def test_handoff_marks_repository_state_unknown_without_inspection(compiler_db):
 
     assert "No repository inspection has been recorded" in result.markdown
     assert "File and test state are unknown" in result.markdown
+
+
+def test_handoff_displays_separate_states_and_their_evidence(compiler_db):
+    session, project = compiler_db
+    item = create_assertion(
+        session, project, kind="decision", content="Keep rollback available.", origin="user"
+    )
+    update_assertion_state(
+        session,
+        project,
+        item.id,
+        implementation_state="implemented",
+        validation_state="passed",
+        implementation_ref="src/rollback.py",
+        validation_ref="pytest run 42",
+    )
+
+    result = compile_handoff(session, project, "Implement rollback", budget=1000)
+
+    assert "Implementation state: `implemented`" in result.markdown
+    assert "validation state: `passed`" in result.markdown
+    assert "Implementation evidence: src/rollback.py" in result.markdown
+    assert "Validation evidence: pytest run 42" in result.markdown
+    assert "Relay does not independently verify referenced evidence" in result.markdown
 
 
 def test_handoff_cli_writes_without_silently_overwriting(tmp_path, monkeypatch):

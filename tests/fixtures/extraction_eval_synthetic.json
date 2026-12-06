@@ -1,0 +1,53 @@
+{
+  "description": "Synthetic manually labeled conversation snippets for extractor evaluation; not a real-project benchmark.",
+  "items": [
+    {
+      "role": "user",
+      "content": "We decided to keep the previous release available.",
+      "expected": [{"kind": "decision", "content": "We decided to keep the previous release available."}]
+    },
+    {
+      "role": "assistant",
+      "content": "TLS certificate verification must remain enabled.",
+      "expected": [{"kind": "constraint", "content": "TLS certificate verification must remain enabled."}]
+    },
+    {
+      "role": "user",
+      "content": "Next step: verify the rollback backup before release.",
+      "expected": [{"kind": "task", "content": "Next step: verify the rollback backup before release."}]
+    },
+    {
+      "role": "assistant",
+      "content": "The previous rollback failed because the backup was missing.",
+      "expected": [{"kind": "failure", "content": "The previous rollback failed because the backup was missing."}]
+    },
+    {
+      "role": "user",
+      "content": "Should we validate the checksum before switching?",
+      "expected": [{"kind": "question", "content": "Should we validate the checksum before switching?"}]
+    },
+    {
+      "role": "user",
+      "content": "Keep the previous release available during rollback.",
+      "expected": [{"kind": "constraint", "content": "Keep the previous release available during rollback."}]
+    },
+    {
+      "role": "user",
+      "content": "Next step: document the phrase `error:` in the parser help.",
+      "expected": [{"kind": "task", "content": "Next step: document the phrase `error:` in the parser help."}]
+    },
+    {"role": "assistant", "content": "The README describes the current project layout.", "expected": []},
+    {
+      "role": "assistant",
+      "content": "The docs print `action item:` as an example heading.",
+      "expected": []
+    },
+    {
+      "role": "assistant",
+      "content": "The renderer prints the phrase `error:` for an empty input.",
+      "expected": []
+    },
+    {"role": "user", "content": "I would prefer to keep the previous release for now.", "expected": []},
+    {"role": "assistant", "content": "The release is scheduled for Friday.", "expected": []}
+  ]
+}

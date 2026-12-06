@@ -136,7 +136,8 @@ def test_source_parse_command_imports_fixture_and_is_idempotent(tmp_path, monkey
 
     extracted = runner.invoke(app, ["memory", "extract", "--project", "Parser test"])
     assert extracted.exit_code == 0, extracted.output
-    assert "Proposed 1 memory item(s); none were accepted automatically." in extracted.output
+    assert "Proposed 2 memory item(s); none were accepted automatically." in extracted.output
+    assert "Keep the previous release available." in extracted.output
     again = runner.invoke(app, ["memory", "extract", "--project", "Parser test"])
     assert again.exit_code == 0, again.output
     assert "Proposed 0 memory item(s)" in again.output
@@ -168,4 +169,8 @@ def test_source_parse_returns_failure_for_unrecognized_page(tmp_path, monkeypatc
 
     result = runner.invoke(app, ["source", "parse", "--project", "Parse failure"])
     assert result.exit_code == 1
-    assert "No server-rendered" in result.output
+    assert "No transcript markup" in result.output
+    assert "page metadata" in result.output
+    listed = runner.invoke(app, ["source", "list", "--project", "Parse failure"])
+    assert listed.exit_code == 0, listed.output
+    assert "[parse_failed]" in listed.output
