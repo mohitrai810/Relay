@@ -44,6 +44,9 @@ early CLI foundation, not a validated continuity product.
   snapshots from being treated as new imports.
 - `relay conversation list` and `relay conversation show <id>` let users review
   parsed messages, content hashes, source links and message IDs for evidence.
+- `relay conversation search <terms> --project <name-or-id>` searches imported
+  message text within one project. Every query term must match; results include
+  conversation and message IDs with a short snippet for provenance review.
 - `relay conversation import-chatgpt-json <path> --project <name-or-id>` reads
   a user-selected export locally, follows the active `current_node` branch,
   preserves provider IDs and parent links, omits non-text attachments with an

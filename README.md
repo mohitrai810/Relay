@@ -80,6 +80,7 @@ relay source parse --project Migrato
 relay source import --project Migrato
 relay conversation import-chatgpt-json C:\path\to\conversations.json --project Migrato
 relay conversation list --project Migrato
+relay conversation search "rollback backup" --project Migrato
 relay conversation show <conversation-id> --project Migrato
 relay memory add --project Migrato --kind constraint --text "Keep rollback available"
 relay memory extract --project Migrato
