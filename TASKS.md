@@ -189,6 +189,12 @@ early CLI foundation, not a validated continuity product.
   --summary <text> --evidence-ref <ref>` records only a command the user has
   already run. It is tied to the latest snapshot and labeled user-reported and
   unverified in handoffs. Relay does not execute project test commands.
+- Local acceptance pass completed against the Relay repository after PR #49:
+  inspect, task search, selected timestamp helper excerpt, record the actual
+  post-merge 181-test run, and compile a cited handoff. The handoff included
+  snapshot state, ranked paths, excerpt hashes, and the explicitly
+  unverified test result. This is a product workflow check, not a participant
+  study or a measure of real-world continuation quality.
 - Handoffs include the latest repository snapshot, task-matched path names,
   selected budget-fitting code excerpts, and an explicit statement that
   inspection did not run tests. Missing repo evidence is labeled unknown.
@@ -231,9 +237,10 @@ early CLI foundation, not a validated continuity product.
 
 ## Next work
 
-1. Validate the local repository search → selected excerpt → handoff →
-   user-recorded test-result flow on the Relay repository against a real task.
-   Automated tests cover this flow; real-task utility remains unmeasured.
+1. Evaluate local repository search → selected excerpt → handoff →
+   user-recorded test-result utility on more real development tasks. One local
+   acceptance pass now verifies the flow end to end; broader task utility is
+   unmeasured.
 2. Validate timestamp/currentness review on real project histories. The local
    timeline now distinguishes provider message time from Relay import/record
    time; human review remains required when timestamps are missing or
