@@ -157,6 +157,74 @@ class ExtractionScan(Base):
     )
 
 
+class ExtractionRun(Base):
+    """Auditable state for one consented external-model extraction attempt."""
+
+    __tablename__ = "extraction_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'completed', 'partial', 'failed')",
+            name="ck_extraction_run_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid4())
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    role_policy: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="running", nullable=False)
+    consented_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    batch_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    candidate_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rejected_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    safe_error_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class ExtractionBatch(Base):
+    """Independently committed request batch and retry status."""
+
+    __tablename__ = "extraction_batches"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'completed', 'retryable', 'failed')",
+            name="ck_extraction_batch_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid4())
+    )
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("extraction_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    batch_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="running", nullable=False)
+    message_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    input_chars: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_tokens_estimate: Mapped[int] = mapped_column(Integer, nullable=False)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_error_code: Mapped[str | None] = mapped_column(String(64))
+    last_error_detail: Mapped[str | None] = mapped_column(String(500))
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ProjectAssertion(Base):
     """A reviewable project memory item with explicit provenance."""
 
@@ -289,5 +357,65 @@ class RepositoryFileEvidence(Base):
     start_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     inspected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
+class RepositoryExcerpt(Base):
+    """Locally retained text explicitly selected for a task handoff."""
+
+    __tablename__ = "repository_excerpts"
+    __table_args__ = (
+        UniqueConstraint(
+            "repository_snapshot_id", "file_path", "start_line", "end_line",
+            name="uq_repo_excerpt_snapshot_path_range",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid4())
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_snapshot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("repository_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(String(2048), nullable=False)
+    file_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    excerpt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    selected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
+class RepositoryTestResult(Base):
+    """User-recorded validation result tied to an observed repository snapshot."""
+
+    __tablename__ = "repository_test_results"
+    __table_args__ = (
+        CheckConstraint("exit_code >= 0", name="ck_repo_test_exit_code_nonnegative"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid4())
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_snapshot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("repository_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    task: Mapped[str | None] = mapped_column(String(4000))
+    command: Mapped[str] = mapped_column(String(1000), nullable=False)
+    exit_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    summary: Mapped[str] = mapped_column(String(1000), nullable=False)
+    evidence_ref: Mapped[str] = mapped_column(String(2048), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
