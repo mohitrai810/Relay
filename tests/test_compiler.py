@@ -15,6 +15,9 @@ from relay.memory import (
     update_assertion_state,
 )
 from relay.models import (
+    Conversation,
+    ConversationMessage,
+    ConversationSource,
     Project,
     RepositoryExcerpt,
     RepositoryFileEvidence,
@@ -82,6 +85,48 @@ def test_handoff_includes_mandatory_constraints_and_relevant_memory(compiler_db)
     assert "character-based estimate, not a model tokenizer" in result.markdown
     assert pending.status == "proposed"
     assert irrelevant.status == "accepted"
+
+
+def test_handoff_distinguishes_source_message_time_from_import_time(compiler_db):
+    session, project = compiler_db
+    source = ConversationSource(
+        project_id=project.id,
+        platform="chatgpt",
+        source_url="https://chatgpt.com/share/timestamp-test",
+    )
+    session.add(source)
+    session.flush()
+    conversation = Conversation(
+        source_id=source.id,
+        content_hash="a" * 64,
+        imported_at=datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc),
+    )
+    session.add(conversation)
+    session.flush()
+    message = ConversationMessage(
+        conversation_id=conversation.id,
+        role="user",
+        content="Use the migration plan.",
+        sequence=0,
+        created_at=datetime(2024, 2, 3, 4, 5, tzinfo=timezone.utc),
+    )
+    session.add(message)
+    session.flush()
+    assertion = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use the migration plan.",
+        origin="conversation",
+        evidence_message_id=message.id,
+    )
+    review_assertion(session, project, assertion.id, "accepted")
+
+    result = compile_handoff(session, project, "migration plan", budget=1000)
+
+    assert "Source message time: `2024-02-03T04:05:00Z`" in result.markdown
+    assert "imported into Relay: `2026-12-07T12:00:00Z`" in result.markdown
+    assert "Import time is not evidence of when the statement was made." in result.markdown
 
 
 def test_handoff_can_count_with_selected_local_encoding(compiler_db, monkeypatch):

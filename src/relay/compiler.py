@@ -20,6 +20,7 @@ from relay.models import (
     RepositorySnapshot,
     RepositoryTestResult,
 )
+from relay.temporal import evidence_timing, timestamp_label
 
 
 _STOP_WORDS = frozenset(
@@ -119,11 +120,25 @@ def _evidence_line(session: Session, item: ProjectAssertion) -> str:
             title = _escape_markdown(row.title or "Untitled conversation")
             msg_id = row.provider_message_id or item.evidence_message_id
             url = quote(row.source_url, safe=":/?&=#%._-")
-            return f"Evidence: [{title}, {row.role} message {msg_id}]({url})"
+            timing = evidence_timing(session, item)
+            return (
+                f"Evidence: [{title}, {row.role} message {msg_id}]({url})\n"
+                f"Source message time: `{timestamp_label(timing.message_at)}`; "
+                f"imported into Relay: `{timestamp_label(timing.imported_at)}`. "
+                "Import time is not evidence of when the statement was made."
+            )
     if item.evidence_ref:
         reference = " ".join(item.evidence_ref.splitlines())
-        return f"Evidence: {_escape_markdown(reference)}"
-    return "Evidence: explicitly entered and confirmed by the user."
+        return (
+            f"Evidence: {_escape_markdown(reference)}\n"
+            f"Memory recorded in Relay: `{timestamp_label(item.created_at)}`; "
+            "source event time: `unknown`."
+        )
+    return (
+        "Evidence: explicitly entered and confirmed by the user. "
+        f"Memory recorded in Relay: `{timestamp_label(item.created_at)}`; "
+        "source event time: `unknown`."
+    )
 
 
 def _repository_evidence(session: Session, project: Project, task_terms: set[str]) -> str:

@@ -159,6 +159,7 @@ relay memory models --provider openrouter
 relay memory extract-llm --project Migrato --provider openrouter --confirm-external
 relay memory runs --project Migrato
 relay memory list --project Migrato
+relay memory timeline --project Migrato
 relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
 relay memory delete <memory-id> --project Migrato
 relay memory state <memory-id> --project Migrato --validation-state passed --validation-ref "pytest run 42"
@@ -280,6 +281,13 @@ to retain the offline estimate.
 `memory conflicts` reports possible same-kind contradictions when their
 subjects overlap and their polarity words clearly oppose. It is a heuristic
 review aid and never changes memory state.
+
+`memory timeline --project <name-or-id>` orders memory with known provider
+message timestamps first and labels entries whose source time is unknown. It
+shows Relay import/record times separately; importing an older conversation
+later never makes its statement current. Missing source timestamps remain
+unknown and require human review before choosing a current statement. Handoffs
+show the same timestamp distinction next to message-backed evidence.
 
 `memory correct <id> --project <name-or-id> --text "..."` records a corrected
 statement as user-reviewed and accepted, keeps the original evidence link, and

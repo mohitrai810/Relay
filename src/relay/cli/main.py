@@ -41,6 +41,7 @@ from relay.models import (
     RepositoryTestResult,
     SourceSnapshot,
 )
+from relay.temporal import evidence_timing, timestamp_label
 from relay.repository import (
     RepositoryInspectionError,
     inspect_repository,
@@ -792,6 +793,16 @@ def list_memory(
                 evidence_message = session.get(ConversationMessage, item.evidence_message_id)
                 speaker = f" ({evidence_message.role})" if evidence_message else ""
                 typer.echo(f"  Evidence message{speaker}: {item.evidence_message_id}")
+                timing = evidence_timing(session, item)
+                typer.echo(
+                    f"  Source message time: {timestamp_label(timing.message_at)}; "
+                    f"imported into Relay: {timestamp_label(timing.imported_at)}"
+                )
+            else:
+                typer.echo(
+                    f"  Source event time: unknown; recorded in Relay: "
+                    f"{timestamp_label(item.created_at)}"
+                )
             if item.evidence_ref:
                 typer.echo(f"  Evidence reference: {item.evidence_ref}")
             if item.implementation_ref:
@@ -801,6 +812,44 @@ def list_memory(
             supersession = session.get(AssertionSupersession, item.id)
             if supersession:
                 typer.echo(f"  Superseded by: {supersession.replacement_assertion_id}")
+
+
+@memory_app.command("timeline")
+def show_memory_timeline(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    status: str | None = typer.Option(None, "--status", help="Optional status filter."),
+):
+    """Review memory by source message time, keeping import time separate."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        query = select(ProjectAssertion).where(ProjectAssertion.project_id == target.id)
+        if status:
+            query = query.where(ProjectAssertion.status == status)
+        items = session.scalars(query).all()
+        rows = []
+        for item in items:
+            timing = evidence_timing(session, item)
+            rows.append((timestamp_label(timing.message_at), item, timing))
+        rows.sort(key=lambda row: (row[0] == "unknown", row[0], row[1].created_at.isoformat()))
+        if not rows:
+            typer.echo(f"No memory items for {target.name}.")
+            return
+        typer.echo(
+            f"Memory timeline for {target.name}. Source event time sorts dated items; "
+            "Relay import/record time never determines which statement is current."
+        )
+        for source_time, item, timing in rows:
+            quality = "source timestamp unknown" if source_time == "unknown" else "source timestamped"
+            typer.echo(f"\n{source_time} [{quality}] {item.kind} [{item.status}] {item.content}")
+            typer.echo(f"  ID: {item.id}; source message: {item.evidence_message_id or 'none'}")
+            typer.echo(f"  Imported into Relay: {timestamp_label(timing.imported_at)}")
+            typer.echo(f"  Memory recorded in Relay: {timestamp_label(item.created_at)}")
+            if source_time == "unknown":
+                typer.echo("  Currentness cannot be inferred from import order; review the source or supersede explicitly.")
 
 
 @memory_app.command("extract")

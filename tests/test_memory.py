@@ -23,6 +23,8 @@ from relay.models import (
     Project,
     ProjectAssertion,
 )
+from relay.temporal import evidence_timing, timestamp_label
+from datetime import datetime, timezone
 
 
 @pytest.fixture
@@ -120,6 +122,7 @@ def test_acceptance_does_not_imply_implementation_or_validation(memory_db):
         update_assertion_state(
             session, project, item.id, implementation_state="implemented"
         )
+
     with pytest.raises(ValueError, match="requires --validation-ref"):
         update_assertion_state(session, project, item.id, validation_state="passed")
 
@@ -137,6 +140,36 @@ def test_acceptance_does_not_imply_implementation_or_validation(memory_db):
     assert updated.validation_state == "passed"
     assert updated.implementation_ref == "src/rollback.py"
     assert updated.validation_ref == "pytest run 2026-12-06"
+
+
+def test_timestamp_provenance_never_uses_import_time_as_source_event_time(memory_db):
+    session, project, message = memory_db
+    conversation = session.get(Conversation, message.conversation_id)
+    message.created_at = datetime(2024, 2, 3, 4, 5, tzinfo=timezone.utc)
+    conversation.imported_at = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    item = create_assertion(
+        session,
+        project,
+        kind="decision",
+        content="Use the stable migration plan.",
+        origin="conversation",
+        evidence_message_id=message.id,
+    )
+
+    timing = evidence_timing(session, item)
+
+    assert timestamp_label(timing.message_at) == "2024-02-03T04:05:00Z"
+    assert timestamp_label(timing.imported_at) == "2026-12-07T12:00:00Z"
+
+    message.created_at = None
+    timing_without_source_time = evidence_timing(session, item)
+    assert timing_without_source_time.message_at is None
+    assert timestamp_label(timing_without_source_time.imported_at) == "2026-12-07T12:00:00Z"
+    assert timestamp_label(timing_without_source_time.message_at) == "unknown"
+
+
+def test_timestamp_label_normalizes_naive_sqlite_utc_values():
+    assert timestamp_label(datetime(2025, 1, 2, 3, 4, 5)) == "2025-01-02T03:04:05Z"
 
 
 def test_evidence_message_must_belong_to_the_same_project(memory_db):
@@ -434,16 +467,32 @@ def test_memory_cli_add_list_and_review(tmp_path, monkeypatch):
         ],
     )
     replacement_id = replacement.output.split("Memory item saved: ", 1)[1].splitlines()[0]
-    original_id = assertion_id
     superseded = runner.invoke(
         app,
         [
-            "memory", "supersede", original_id, "--with", replacement_id,
+            "memory", "supersede", assertion_id, "--with", replacement_id,
             "--project", "CLI memory",
         ],
     )
     assert superseded.exit_code == 0, superseded.output
     assert "history retained" in superseded.output
+
+
+def test_memory_timeline_labels_user_record_time_and_unknown_source_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "create", "Timeline CLI"]).exit_code == 0
+    assert runner.invoke(
+        app,
+        ["memory", "add", "--project", "Timeline CLI", "--kind", "decision", "--text", "Keep rollback enabled."],
+    ).exit_code == 0
+
+    timeline = runner.invoke(app, ["memory", "timeline", "--project", "Timeline CLI"])
+
+    assert timeline.exit_code == 0, timeline.output
+    assert "Source event time sorts dated items" in timeline.output
+    assert "[source timestamp unknown]" in timeline.output
+    assert "Currentness cannot be inferred from import order" in timeline.output
 
 
 def test_memory_state_cli_requires_evidence_and_keeps_review_status_separate(tmp_path, monkeypatch):

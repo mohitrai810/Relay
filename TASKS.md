@@ -94,6 +94,11 @@ early CLI foundation, not a validated continuity product.
   item after confirmation, without deleting its source conversation. It keeps
   supersession history valid by requiring earlier items to be removed before
   their current replacement.
+- `relay memory timeline --project <name-or-id>` sorts entries by provider
+  message time when available, labels missing source timestamps as unknown, and
+  displays Relay import/record times separately. Neither timeline order nor
+  import time automatically decides currentness. Handoffs also show source
+  message time separately from Relay import time.
 - Review status is separate from implementation and validation status.
   `memory state` requires evidence references for artifact/implementation and
   passed/failed validation states. Handoffs label the dimensions separately
@@ -229,8 +234,10 @@ early CLI foundation, not a validated continuity product.
 1. Validate the local repository search → selected excerpt → handoff →
    user-recorded test-result flow on the Relay repository against a real task.
    Automated tests cover this flow; real-task utility remains unmeasured.
-2. Add and review timestamp quality/currentness so import order never decides
-   which statement from different conversations is current.
+2. Validate timestamp/currentness review on real project histories. The local
+   timeline now distinguishes provider message time from Relay import/record
+   time; human review remains required when timestamps are missing or
+   statements conflict.
 3. Validate the ChatGPT HTML adapter with a public share page whose server
    response contains transcript content. The supplied page displays its
    transcript in the laptop browser but direct retrieval returns a
