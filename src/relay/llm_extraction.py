@@ -1,15 +1,17 @@
 """Opt-in, schema-checked LLM proposals with message-level evidence."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import re
 import socket
 import urllib.error
 import urllib.request
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from relay.memory import ASSERTION_KINDS, create_assertion
@@ -17,6 +19,8 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionBatch,
+    ExtractionRun,
     ExtractionScan,
     Project,
     ProjectAssertion,
@@ -24,6 +28,7 @@ from relay.models import (
 
 
 LLM_SCHEMA_VERSION = "memory-items-v1"
+LLM_PROMPT_VERSION = "memory-extraction-v1"
 MAX_BATCH_MESSAGES = 8
 MAX_BATCH_CHARACTERS = 24_000
 MAX_RESPONSE_BYTES = 1_000_000
@@ -77,6 +82,8 @@ class LLMExtractionResult:
     messages_scanned: int
     batches: int
     rejected_items: int
+    run_id: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -381,7 +388,10 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
 
 
 def _scan_version(provider: str, model: str, include_assistant: bool) -> str:
-    identity = f"{provider}\0{model}\0{LLM_SCHEMA_VERSION}\0{int(include_assistant)}"
+    identity = (
+        f"{provider}\0{model}\0{LLM_PROMPT_VERSION}\0"
+        f"{LLM_SCHEMA_VERSION}\0{int(include_assistant)}"
+    )
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:48]
     return f"llm-v1-{digest}"
 
@@ -518,25 +528,92 @@ def extract_llm_proposals(
         .order_by(Conversation.imported_at, Conversation.id, ConversationMessage.sequence)
     ).all()
     messages = [_Message(row.id, row.role, row.content) for row in rows]
+    batches = list(_batches(messages))
+    # End the read transaction before making any network request. Each run,
+    # attempt and successful batch is then committed independently.
+    session.commit()
+    run = ExtractionRun(
+        project_id=project.id,
+        provider=provider,
+        model=model.strip(),
+        prompt_version=LLM_PROMPT_VERSION,
+        schema_version=LLM_SCHEMA_VERSION,
+        role_policy="user_and_assistant" if include_assistant else "user_only",
+        status="running",
+        message_count=len(messages),
+        batch_count=len(batches),
+    )
+    session.add(run)
+    session.commit()
     created = []
     batches_processed = 0
     rejected_items = 0
-    for batch in _batches(messages):
+    completed_batches = 0
+    retryable_batches = 0
+    for batch in batches:
         payload = json.dumps(
             [{"message_id": item.id, "role": item.role, "text": item.content} for item in batch],
             ensure_ascii=False,
         )
-        raw = (
-            completion(provider, model, token, payload)
-            if completion is not None
-            else _complete_chat(provider, model, token, payload)
+        batch_hash = hashlib.sha256(
+            f"{provider}\0{model.strip()}\0{ruleset_version}\0{payload}".encode("utf-8")
+        ).hexdigest()
+        previous_attempts = session.scalar(
+            select(func.count()).select_from(ExtractionBatch).where(
+                ExtractionBatch.batch_hash == batch_hash
+            )
+        ) or 0
+        batch_record = ExtractionBatch(
+            run_id=run.id,
+            batch_hash=batch_hash,
+            status="running",
+            message_ids_json=[item.id for item in batch],
+            input_chars=sum(len(item.content) for item in batch),
+            input_tokens_estimate=math.ceil(len(payload) / 4),
+            retry_count=previous_attempts,
         )
-        items, rejected = _validated_items(raw, batch)
+        session.add(batch_record)
+        session.commit()
+        try:
+            raw = (
+                completion(provider, model, token, payload)
+                if completion is not None
+                else _complete_chat(provider, model, token, payload)
+            )
+            items, rejected = _validated_items(raw, batch)
+        except BaseException as exc:
+            batch_record.status = "retryable"
+            if isinstance(exc, KeyboardInterrupt):
+                batch_record.last_error_code = "interrupted"
+                batch_record.last_error_detail = "Provider request was interrupted; batch can be retried."
+            elif isinstance(exc, LLMExtractionError):
+                batch_record.last_error_code = (
+                    "rate_limited" if "HTTP 429" in str(exc) else "provider_or_response_error"
+                )
+                batch_record.last_error_detail = str(exc)[:500]
+            else:
+                batch_record.last_error_code = "unexpected_error"
+                batch_record.last_error_detail = "Provider operation stopped unexpectedly; batch can be retried."
+            batch_record.completed_at = datetime.now(timezone.utc)
+            run.status = "partial" if completed_batches else "failed"
+            run.safe_error_code = batch_record.last_error_code
+            run.completed_at = datetime.now(timezone.utc)
+            session.commit()
+            raise
+        batches_processed += 1
         rejected_items += rejected
+        run.candidate_count += len(items)
+        run.rejected_count += rejected
         if rejected and not items:
             # Leave this batch eligible for a later retry when the model gave
             # no usable, source-grounded candidates at all.
-            batches_processed += 1
+            batch_record.status = "retryable"
+            batch_record.last_error_code = "all_candidates_rejected"
+            batch_record.last_error_detail = "No candidate cited an exact source excerpt."
+            batch_record.completed_at = datetime.now(timezone.utc)
+            retryable_batches += 1
+            run.status = "partial"
+            session.commit()
             continue
         for item in items:
             existing = session.scalar(
@@ -563,8 +640,13 @@ def extract_llm_proposals(
             ExtractionScan(message_id=item.id, ruleset_version=ruleset_version)
             for item in batch
         )
-        session.flush()
-        batches_processed += 1
+        batch_record.status = "completed"
+        batch_record.completed_at = datetime.now(timezone.utc)
+        completed_batches += 1
+        session.commit()
+    run.status = "partial" if retryable_batches or rejected_items else "completed"
+    run.completed_at = datetime.now(timezone.utc)
+    session.commit()
     return LLMExtractionResult(
-        tuple(created), len(messages), batches_processed, rejected_items
+        tuple(created), len(messages), batches_processed, rejected_items, run.id, run.status
     )

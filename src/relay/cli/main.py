@@ -29,18 +29,24 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionBatch,
+    ExtractionRun,
     ExtractionScan,
     Project,
     ProjectAssertion,
     AssertionSupersession,
     RepositorySnapshot,
     RepositoryFileEvidence,
+    RepositoryExcerpt,
+    RepositoryTestResult,
     SourceSnapshot,
 )
 from relay.repository import (
     RepositoryInspectionError,
     inspect_repository,
     inspect_repository_file,
+    read_repository_excerpt,
+    search_repository_files,
 )
 from relay.memory import (
     create_assertion,
@@ -251,6 +257,25 @@ def _delete_source_data(session, source: ConversationSource) -> None:
             ConversationMessage.conversation_id.in_(conversation_ids)
         )
     ).all() if conversation_ids else []
+    if message_ids:
+        batches = session.scalars(
+            select(ExtractionBatch)
+            .join(ExtractionRun, ExtractionBatch.run_id == ExtractionRun.id)
+            .where(ExtractionRun.project_id == source.project_id)
+        ).all()
+        affected_run_ids = {
+            batch.run_id for batch in batches
+            if set(batch.message_ids_json or []) & set(message_ids)
+        }
+        if affected_run_ids:
+            # Batch metadata contains message IDs; remove the containing run so
+            # source deletion leaves no dangling provenance or partial counts.
+            session.execute(delete(ExtractionBatch).where(
+                ExtractionBatch.run_id.in_(affected_run_ids)
+            ))
+            session.execute(delete(ExtractionRun).where(
+                ExtractionRun.id.in_(affected_run_ids)
+            ))
     assertion_ids = session.scalars(
         select(ProjectAssertion.id).where(
             ProjectAssertion.evidence_message_id.in_(message_ids)
@@ -858,9 +883,10 @@ def extract_memory_llm(
             raise typer.BadParameter(str(exc)) from exc
         session.commit()
     typer.echo(
-        f"LLM extraction completed with {provider}/{model}; scanned "
+        f"LLM extraction {result.status} with {provider}/{model}; scanned "
         f"{result.messages_scanned} new message(s) in {result.batches} batch(es)."
     )
+    typer.echo(f"Run ID: {result.run_id}")
     typer.echo(f"Proposed {len(result.proposals)} evidence-checked item(s); none were accepted automatically.")
     if result.rejected_items:
         typer.echo(
@@ -868,6 +894,46 @@ def extract_memory_llm(
         )
     for item in result.proposals:
         typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+
+
+@memory_app.command("runs")
+def list_memory_extraction_runs(
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    limit: int = typer.Option(10, "--limit", min=1, max=50, help="Number of recent runs."),
+):
+    """Review recent external-model extraction and retry status."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        runs = session.scalars(
+            select(ExtractionRun)
+            .where(ExtractionRun.project_id == target.id)
+            .order_by(ExtractionRun.started_at.desc())
+            .limit(limit)
+        ).all()
+        if not runs:
+            typer.echo(f"No LLM extraction runs for {target.name}.")
+            return
+        for run in runs:
+            typer.echo(
+                f"{run.id} [{run.status}] {run.provider}/{run.model}; "
+                f"messages={run.message_count}, batches={run.batch_count}, "
+                f"candidates={run.candidate_count}, rejected={run.rejected_count}"
+            )
+            batches = session.scalars(
+                select(ExtractionBatch)
+                .where(ExtractionBatch.run_id == run.id)
+                .order_by(ExtractionBatch.started_at, ExtractionBatch.id)
+            ).all()
+            for index, batch in enumerate(batches, 1):
+                detail = f", error={batch.last_error_code}" if batch.last_error_code else ""
+                typer.echo(
+                    f"  batch {index}: {batch.status}; messages={len(batch.message_ids_json)}, "
+                    f"retry={batch.retry_count}{detail}"
+                )
 
 
 @memory_app.command("models")
@@ -1197,6 +1263,180 @@ def inspect_repo(
         typer.echo("No files were read or changed; no tests or commands from the repository were run.")
 
 
+def _latest_repo_snapshot(session, project: Project) -> RepositorySnapshot:
+    snapshot = session.scalar(
+        select(RepositorySnapshot)
+        .where(RepositorySnapshot.project_id == project.id)
+        .order_by(RepositorySnapshot.inspected_at.desc())
+        .limit(1)
+    )
+    if snapshot is None:
+        raise typer.BadParameter("Run 'relay repo inspect <path>' for this project first.")
+    return snapshot
+
+
+def _check_repo_snapshot_current(snapshot: RepositorySnapshot) -> None:
+    try:
+        current = inspect_repository(Path(snapshot.repository_path))
+    except RepositoryInspectionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if (
+        current.head_commit != snapshot.head_commit
+        or set(current.files) != set(snapshot.files or [])
+        or set(current.changed_files) != set(snapshot.changed_files or [])
+    ):
+        raise typer.BadParameter(
+            "Repository changed since the latest inspection. Run 'relay repo inspect' again, "
+            "then repeat this command."
+        )
+
+
+def _parse_repo_line_range(lines: str) -> tuple[int, int]:
+    parts = lines.split(":")
+    if len(parts) != 2 or not all(part.isdecimal() for part in parts):
+        raise typer.BadParameter("Line range must use START:END with positive integers.")
+    return int(parts[0]), int(parts[1])
+
+
+@repo_app.command("search")
+def search_repo(
+    task: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="Maximum candidate paths."),
+):
+    """Search the inspected repository locally for task-related files."""
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        snapshot = _latest_repo_snapshot(session, target)
+        _check_repo_snapshot_current(snapshot)
+        try:
+            candidates = search_repository_files(
+                Path(snapshot.repository_path), task, snapshot.files or [], limit=limit
+            )
+        except RepositoryInspectionError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    if not candidates:
+        typer.echo("No repository files matched the task terms.")
+    else:
+        typer.echo(f"Local file candidates for: {task}")
+        for item in candidates:
+            reasons = []
+            if item.path_matches:
+                reasons.append("path: " + ", ".join(item.path_matches))
+            if item.content_matches:
+                reasons.append("content: " + ", ".join(item.content_matches))
+            typer.echo(f"{item.file_path} (score {item.score}; {'; '.join(reasons)})")
+    typer.echo("Search stays local; file contents were not sent to a provider or saved by search.")
+
+
+@repo_app.command("excerpt")
+def record_repo_excerpt(
+    file_path: str,
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    lines: str = typer.Option(..., "--lines", help="Required inclusive line range, for example 12:24."),
+):
+    """Read and locally retain a bounded excerpt from a user-selected file."""
+    start_line, end_line = _parse_repo_line_range(lines)
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        snapshot = _latest_repo_snapshot(session, target)
+        _check_repo_snapshot_current(snapshot)
+        try:
+            excerpt = read_repository_excerpt(
+                Path(snapshot.repository_path), file_path, snapshot.files or [],
+                start_line=start_line, end_line=end_line,
+            )
+        except RepositoryInspectionError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        record = session.scalar(
+            select(RepositoryExcerpt).where(
+                RepositoryExcerpt.repository_snapshot_id == snapshot.id,
+                RepositoryExcerpt.file_path == excerpt.file_path,
+                RepositoryExcerpt.start_line == excerpt.start_line,
+                RepositoryExcerpt.end_line == excerpt.end_line,
+            )
+        )
+        if record is None:
+            record = RepositoryExcerpt(
+                project_id=target.id,
+                repository_snapshot_id=snapshot.id,
+                file_path=excerpt.file_path,
+                file_hash=excerpt.file_hash,
+                excerpt_hash=excerpt.excerpt_hash,
+                start_line=excerpt.start_line,
+                end_line=excerpt.end_line,
+                content=excerpt.content,
+            )
+            session.add(record)
+        else:
+            record.file_hash = excerpt.file_hash
+            record.excerpt_hash = excerpt.excerpt_hash
+            record.content = excerpt.content
+        session.commit()
+        typer.echo(
+            f"Selected excerpt saved locally: {record.file_path}:{record.start_line}-{record.end_line}"
+        )
+        typer.echo(f"File SHA-256: {record.file_hash}")
+        typer.echo(f"Excerpt SHA-256: {record.excerpt_hash}")
+        typer.echo("This excerpt may be included in task handoffs; it was not sent to an LLM.")
+
+
+@repo_app.command("test-result")
+def record_repo_test_result(
+    command_text: str = typer.Argument(..., help="Test command that the user already ran; Relay will not run it."),
+    project: str = typer.Option(..., "--project", help="Project name or ID."),
+    exit_code: int = typer.Option(..., "--exit-code", min=0, max=255),
+    summary: str = typer.Option(..., "--summary", help="Short user-reported result summary."),
+    evidence_ref: str = typer.Option(..., "--evidence-ref", help="Log path or other result reference."),
+    task: str | None = typer.Option(None, "--task", help="Optional task this result validates."),
+):
+    """Record a test result the user already ran, without executing project code."""
+    command_clean = command_text.strip()
+    summary_clean = summary.strip()
+    evidence_clean = evidence_ref.strip()
+    task_clean = task.strip() if task else None
+    if not command_clean or len(command_clean) > 1000:
+        raise typer.BadParameter("Test command must be between 1 and 1000 characters.")
+    if not summary_clean or len(summary_clean) > 1000:
+        raise typer.BadParameter("Summary must be between 1 and 1000 characters.")
+    if not evidence_clean or len(evidence_clean) > 2048:
+        raise typer.BadParameter("Evidence reference must be between 1 and 2048 characters.")
+    if task_clean is not None and len(task_clean) > 4000:
+        raise typer.BadParameter("Task must be 4000 characters or less.")
+    initialize_database()
+    Session = get_session_factory()
+    with Session() as session:
+        target = _find_project(session, project.strip())
+        if target is None:
+            raise typer.BadParameter(f"No project named or identified as '{project}'.")
+        snapshot = _latest_repo_snapshot(session, target)
+        _check_repo_snapshot_current(snapshot)
+        result = RepositoryTestResult(
+            project_id=target.id,
+            repository_snapshot_id=snapshot.id,
+            task=task_clean,
+            command=command_clean,
+            exit_code=exit_code,
+            summary=summary_clean,
+            evidence_ref=evidence_clean,
+        )
+        session.add(result)
+        session.commit()
+        result_id = result.id
+    outcome = "passed" if exit_code == 0 else "failed"
+    typer.echo(f"User-reported test result recorded: {outcome} (exit code {exit_code}).")
+    typer.echo(f"Evidence ID: {result_id}; reference: {evidence_clean}")
+    typer.echo("Relay did not execute or independently verify the command.")
+
+
 @repo_app.command("evidence")
 def record_repo_file_evidence(
     file_path: str,
@@ -1374,6 +1614,11 @@ def project_status(project: str):
                 RepositoryFileEvidence.project_id == target.id
             )
         ) or 0
+        test_result_count = session.scalar(
+            select(func.count(RepositoryTestResult.id)).where(
+                RepositoryTestResult.project_id == target.id
+            )
+        ) or 0
 
         typer.echo(f"Project: {target.name} [{target.id}]")
         typer.echo(f"Sources: {source_total} ({source_summary})")
@@ -1386,7 +1631,7 @@ def project_status(project: str):
             typer.echo(
                 f"Repository: {repo.repository_path}; branch={repo.branch or '(detached)'}; "
                 f"HEAD={repo.head_commit[:12]}; working_tree={tree_state}; "
-                f"file_evidence={file_evidence_count}"
+                f"file_evidence={file_evidence_count}; test_results={test_result_count}"
             )
 
 
@@ -1421,6 +1666,12 @@ def delete_project(
             select(RepositorySnapshot.id).where(RepositorySnapshot.project_id == target.id)
         ).all()
         if snapshot_ids:
+            session.execute(delete(RepositoryTestResult).where(
+                RepositoryTestResult.repository_snapshot_id.in_(snapshot_ids)
+            ))
+            session.execute(delete(RepositoryExcerpt).where(
+                RepositoryExcerpt.repository_snapshot_id.in_(snapshot_ids)
+            ))
             session.execute(delete(RepositoryFileEvidence).where(
                 RepositoryFileEvidence.repository_snapshot_id.in_(snapshot_ids)
             ))
@@ -1437,6 +1688,18 @@ def delete_project(
         session.execute(delete(RepositoryFileEvidence).where(
             RepositoryFileEvidence.project_id == target.id
         ))
+        session.execute(delete(RepositoryExcerpt).where(
+            RepositoryExcerpt.project_id == target.id
+        ))
+        session.execute(delete(RepositoryTestResult).where(
+            RepositoryTestResult.project_id == target.id
+        ))
+        run_ids = session.scalars(
+            select(ExtractionRun.id).where(ExtractionRun.project_id == target.id)
+        ).all()
+        if run_ids:
+            session.execute(delete(ExtractionBatch).where(ExtractionBatch.run_id.in_(run_ids)))
+            session.execute(delete(ExtractionRun).where(ExtractionRun.id.in_(run_ids)))
         name = target.name
         session.delete(target)
         session.commit()

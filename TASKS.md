@@ -115,14 +115,21 @@ early CLI foundation, not a validated continuity product.
   individual candidates are skipped and counted, while valid candidates from
   the same response are retained. It saves only reviewable proposals. Hugging Face mode pins a live provider currently marked
   free with structured-output support and refuses paid fallback; free availability
-  is not guaranteed. Automated tests mock all provider paths; no live model call
-  has been made.
+  is not guaranteed. Automated tests mock all provider paths. Interactive calls
+  have been attempted, but no end-to-end extraction has yielded a confirmed
+  useful proposal yet.
+- LLM extraction persists run and batch status separately. Each validated batch
+  is committed before the next provider request; retries skip successful scans
+  and retry unfinished batches. `relay memory runs --project <name-or-id>` shows
+  run/batch state, retry counts, and safe error codes. Credentials and raw
+  provider output are not stored.
 - OpenRouter mode defaults to its `openrouter/free` model router or permits a
   model ID ending in `:free`. Relay requires structured-output support, sets
   provider `require_parameters`, lists only zero-price free variants from the
   model catalog, and refuses other model IDs to prevent accidental paid calls.
   Requests transit OpenRouter and the selected underlying provider. Automated
-  tests mock the API; no real API key or conversation has been sent.
+  tests mock the API; live attempts have been rate-limited or rejected by
+  citation validation, so extraction quality is not yet established.
 - `relay memory models --provider huggingface` lists current models whose
   metadata marks a live provider as both zero-priced and structured-output
   capable; a local `HF_TOKEN` is required and no conversation text is sent.
@@ -162,9 +169,24 @@ early CLI foundation, not a validated continuity product.
   and line count are stored; matched fingerprints can appear in handoffs.
   Optional `--lines START:END` validates and records an inclusive line range;
   Relay still stores no file text, and handoffs cite the range with the hash.
+- `relay repo search <task> --project <name-or-id>` searches eligible local
+  inventory paths and UTF-8 file contents and returns ranked path candidates
+  with matching terms. Search is read-only, bounded to 20,000 paths and 256 MiB,
+  and does not store or send file contents.
+- `relay repo excerpt <relative-file> --project <name-or-id> --lines START:END`
+  reads and retains an explicitly selected excerpt (up to 60 lines / 6,000
+  characters) with its full-file and excerpt SHA-256 hashes, path, range, and
+  snapshot reference. Credential-
+  like files and detected secret values are refused. Selected excerpts are
+  included in handoffs when they fit the budget and are labeled untrusted code
+  evidence; they never assert implementation or test success.
+- `relay repo test-result <command> --project <name-or-id> --exit-code <n>
+  --summary <text> --evidence-ref <ref>` records only a command the user has
+  already run. It is tied to the latest snapshot and labeled user-reported and
+  unverified in handoffs. Relay does not execute project test commands.
 - Handoffs include the latest repository snapshot, task-matched path names,
-  and an explicit statement that inspection did not run tests. Missing repo
-  evidence is labeled unknown.
+  selected budget-fitting code excerpts, and an explicit statement that
+  inspection did not run tests. Missing repo evidence is labeled unknown.
 - `python -m tools.evaluate_extraction` reports precision and recall on a
   manually labeled synthetic fixture. It catches a task-rule recall bug and
   guards against metalinguistic false positives; it is not a real-project measure.
@@ -204,33 +226,38 @@ early CLI foundation, not a validated continuity product.
 
 ## Next work
 
-1. Validate the ChatGPT HTML adapter with a public share page whose server
+1. Validate the local repository search → selected excerpt → handoff →
+   user-recorded test-result flow on the Relay repository against a real task.
+   Automated tests cover this flow; real-task utility remains unmeasured.
+2. Add and review timestamp quality/currentness so import order never decides
+   which statement from different conversations is current.
+3. Validate the ChatGPT HTML adapter with a public share page whose server
    response contains transcript content. The supplied page displays its
    transcript in the laptop browser but direct retrieval returns a
    metadata-only shell. The copied-transcript importer provides a local manual
    path while Relay reports this fetch/parse limitation without a bypass.
-2. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle.
+4. Validate `RELAY_CA_BUNDLE` on a corporate network with an approved CA bundle.
    Offline TLS integration tests now verify a configured test CA, certificate
    chain and hostname; the laptop has no approved bundle configured, so the
    corporate-network check remains outstanding.
-3. Create and label a real, project-relevant fixture with `relay memory
+5. Create and label a real, project-relevant fixture with `relay memory
    prepare-eval`. The current imported Claude share (Italy/book-club discussion)
    is only an import sample and is not suitable for evaluating project memory.
    The previously supplied Relay ChatGPT share returns a metadata-only shell;
    use a local export or role-labeled transcript for a valid project fixture.
    Do not treat synthetic or unrelated-chat scores as product accuracy.
-4. Run the documented beta with 5–10 developers; compare handoffs with
+6. Run the documented beta with 5–10 developers; compare handoffs with
    conventional summaries at equal budgets and measure decision recall,
    false-completion rate, and continuation quality.
-5. Run the configured model extractor on a labeled, project-relevant fixture.
+7. Run the configured model extractor on a labeled, project-relevant fixture.
    The only checked-in evaluation is synthetic; no real model call has been made.
    Keep all model results as reviewable proposals and compare them with the
    deterministic baseline before considering automatic use.
-6. Run the documented hands-on competitor teardown and evaluate BM25 retrieval
+8. Run the documented hands-on competitor teardown and evaluate BM25 retrieval
    against larger labeled real-project sets; current ranking is lexical and
    needs broader evidence before product claims.
    Tokenizer mode measures content tokens but excludes provider framing.
-7. Recruit and run the 5–10 developer beta described in
+9. Recruit and run the 5–10 developer beta described in
    `docs/BETA_VALIDATION_PROTOCOL.md`; tooling reports paired deltas but has no
    participant data or real-project results yet.
 

@@ -26,6 +26,8 @@ from relay.models import (
     Conversation,
     ConversationMessage,
     ConversationSource,
+    ExtractionBatch,
+    ExtractionRun,
     ExtractionScan,
     Project,
     ProjectAssertion,
@@ -429,6 +431,13 @@ def test_all_rejected_llm_candidates_leave_messages_retryable(llm_db):
     assert first.proposals == ()
     assert first.rejected_items == 1
     assert session.scalars(select(ExtractionScan)).all() == []
+    first_run = session.get(ExtractionRun, first.run_id)
+    assert first_run.status == "partial"
+    first_batch = session.scalar(
+        select(ExtractionBatch).where(ExtractionBatch.run_id == first.run_id)
+    )
+    assert first_batch.status == "retryable"
+    assert first_batch.retry_count == 0
 
     second = extract_llm_proposals(
         session, project, provider="openai", model="gpt-test", token="test-token",
@@ -442,6 +451,76 @@ def test_all_rejected_llm_candidates_leave_messages_retryable(llm_db):
     assert len(second.proposals) == 1
     assert second.rejected_items == 0
     assert len(session.scalars(select(ExtractionScan)).all()) == 1
+    retry_batch = session.scalar(
+        select(ExtractionBatch).where(ExtractionBatch.run_id == second.run_id)
+    )
+    assert retry_batch.status == "completed"
+    assert retry_batch.retry_count == 1
+
+
+def test_llm_batches_commit_independently_and_retry_only_rate_limited_batch(llm_db):
+    session, project, user, _assistant = llm_db
+    for index in range(7):
+        session.add(ConversationMessage(
+            conversation_id=user.conversation_id,
+            role="user",
+            content=f"Record durable rollback requirement number {index}.",
+            sequence=index + 2,
+        ))
+    session.add(ConversationMessage(
+        conversation_id=user.conversation_id,
+        role="user",
+        content="Record the final rollback requirement for the retry batch.",
+        sequence=9,
+    ))
+    calls = []
+
+    def rate_limit_second_batch(_provider, _model, _token, payload):
+        assert not session.in_transaction()
+        calls.append(payload)
+        if len(calls) == 2:
+            raise LLMExtractionError("Model provider rate limited the request (HTTP 429).")
+        message = json.loads(payload)[0]
+        return json.dumps({"items": [{
+            "kind": "constraint",
+            "content": message["text"],
+            "source_message_id": message["message_id"],
+        }]})
+
+    with pytest.raises(LLMExtractionError, match="HTTP 429"):
+        extract_llm_proposals(
+            session, project, provider="openai", model="gpt-test", token="test-token",
+            completion=rate_limit_second_batch,
+        )
+
+    run = session.scalar(select(ExtractionRun).order_by(ExtractionRun.started_at.desc()))
+    batches = session.scalars(
+        select(ExtractionBatch).where(ExtractionBatch.run_id == run.id)
+        .order_by(ExtractionBatch.started_at, ExtractionBatch.id)
+    ).all()
+    assert run.status == "partial"
+    assert [batch.status for batch in batches] == ["completed", "retryable"]
+    assert run.candidate_count == 1
+    assert len(session.scalars(select(ExtractionScan)).all()) == 8
+    assert len(session.scalars(select(ProjectAssertion)).all()) == 1
+
+    retry_payloads = []
+    resumed = extract_llm_proposals(
+        session,
+        project,
+        provider="openai",
+        model="gpt-test",
+        token="test-token",
+        completion=lambda _provider, _model, _token, payload: (
+            retry_payloads.append(payload) or json.dumps({"items": []})
+        ),
+    )
+
+    assert resumed.status == "completed"
+    assert resumed.messages_scanned == 1
+    assert len(retry_payloads) == 1
+    assert len(json.loads(retry_payloads[0])) == 1
+    assert len(session.scalars(select(ExtractionScan)).all()) == 9
 
 
 def test_llm_cli_requires_explicit_external_data_confirmation():
@@ -468,6 +547,47 @@ def test_openrouter_cli_requires_confirmation_and_local_key(monkeypatch):
     assert no_key.exit_code != 0
     assert "OPENROUTER_API_KEY" in no_key.output
     assert "paste it into chat" in no_key.output
+
+
+def test_memory_runs_command_shows_safe_run_and_batch_status(llm_db, monkeypatch):
+    session, project, _user, _assistant = llm_db
+    run = ExtractionRun(
+        project_id=project.id,
+        provider="openrouter",
+        model="org/model:free",
+        prompt_version="p1",
+        schema_version="s1",
+        role_policy="user_only",
+        status="partial",
+        message_count=2,
+        batch_count=1,
+        candidate_count=1,
+        rejected_count=1,
+        safe_error_code="rate_limited",
+    )
+    session.add(run)
+    session.flush()
+    session.add(ExtractionBatch(
+        run_id=run.id,
+        batch_hash="a" * 64,
+        status="retryable",
+        message_ids_json=["message-1", "message-2"],
+        input_chars=150,
+        input_tokens_estimate=40,
+        retry_count=1,
+        last_error_code="rate_limited",
+    ))
+    session.commit()
+    engine = session.get_bind()
+    monkeypatch.setattr("relay.cli.main.initialize_database", lambda: None)
+    monkeypatch.setattr("relay.cli.main.get_session_factory", lambda: lambda: Session(engine))
+
+    result = CliRunner().invoke(app, ["memory", "runs", "--project", project.name])
+
+    assert result.exit_code == 0, result.output
+    assert "[partial] openrouter/org/model:free" in result.output
+    assert "batch 1: retryable; messages=2, retry=1, error=rate_limited" in result.output
+    assert "a" * 64 not in result.output
 
 
 def test_openrouter_model_discovery_requires_local_key(monkeypatch):

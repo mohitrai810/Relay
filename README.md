@@ -66,6 +66,13 @@ that provider's data-handling terms before sending private conversation text.
 See [OpenRouter free models](https://openrouter.ai/openrouter/free) and the
 [model catalog](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties).
 
+Each consented LLM extraction run and request batch is persisted separately.
+Relay commits a successful batch before making the next provider call. If a
+later batch is rate limited or invalid, earlier proposals remain saved and a
+new extraction attempt skips their messages and retries unfinished messages.
+Use `relay memory runs --project <name-or-id>` to review run status, per-batch
+retry counts, and safe error codes. API credentials are never recorded.
+
 Model results are schema-validated, must quote exact message text, and must cite
 a message from the submitted batch. Relay saves them only as proposed memories;
 human review is still required. To score a labeled fixture through OpenRouter,
@@ -150,6 +157,7 @@ relay memory extract --project Migrato
 relay memory extract --project Migrato --include-assistant
 relay memory models --provider openrouter
 relay memory extract-llm --project Migrato --provider openrouter --confirm-external
+relay memory runs --project Migrato
 relay memory list --project Migrato
 relay memory correct <memory-id> --project Migrato --text "Keep TLS verification enabled"
 relay memory delete <memory-id> --project Migrato
@@ -157,6 +165,9 @@ relay memory state <memory-id> --project Migrato --validation-state passed --val
 relay memory supersede <OLD-ID> --with <NEW-ACCEPTED-ID> --project Migrato
 relay memory conflicts --project Migrato
 relay repo inspect . --project Migrato
+relay repo search "Implement rollback safety" --project Migrato
+relay repo excerpt src/rollback.py --project Migrato --lines 12:24
+relay repo test-result "pytest -q" --project Migrato --exit-code 0 --summary "tests passed" --evidence-ref "tests.log" --task "Implement rollback"
 relay repo evidence src/rollback.py --project Migrato
 relay repo evidence src/rollback.py --project Migrato --lines 12:24
 relay handoff --project Migrato --task "Implement rollback" --budget 4000 --output HANDOFF.md
@@ -289,6 +300,28 @@ When a snapshot exists, handoffs include its observed commit and working-tree
 state plus path-name matches for the task. Handoffs explicitly state that this
 inspection did not run tests; without a snapshot, repository state is marked
 unknown.
+
+`repo search <task> --project <name-or-id>` searches the latest inspected
+non-ignored file inventory locally by task terms in paths and text. It returns
+ranked candidate paths and matched terms, not source snippets or implementation
+claims. Search refuses stale repository inventories, common credential files,
+binary and non-UTF-8 files, and oversized inventories or scans. File contents
+are not sent to a provider or stored by search.
+
+`repo excerpt <relative-file> --project <name-or-id> --lines START:END` reads
+only the explicitly selected range, limited to 60 lines and 6,000 characters.
+It refuses common credential files, detected credential values, binary files,
+outside paths, stale inventories, and invalid ranges. The selected text, full
+file hash, and excerpt hash are retained in Relay's local database so a
+budget-fitting handoff can cite path, lines, hashes, and observed commit.
+Project deletion removes these excerpts. Code snippets are untrusted project
+data; Relay never runs them or sends them to a model through this command.
+
+`repo test-result <command> --project <name-or-id> --exit-code <n> --summary
+<text> --evidence-ref <ref>` records a test command the user already ran.
+Relay never executes it. The result is tied to the latest repository snapshot
+and handoffs label it as user-reported and not independently verified. Pass
+`--task` to associate the result with a particular task.
 
 `repo evidence <relative-file> --project <name-or-id>` fingerprints one
 explicitly selected UTF-8 file from the latest repository inventory. It stores
