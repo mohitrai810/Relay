@@ -580,7 +580,7 @@ def import_chatgpt_json(
     path: Path,
     project: str = typer.Option(..., "--project", help="Project name or ID."),
 ):
-    """Import a user-selected ChatGPT conversations.json export offline."""
+    """Import a ChatGPT JSON file or extracted export folder offline."""
     initialize_database()
     Session = get_session_factory()
     with Session() as session:
@@ -595,7 +595,8 @@ def import_chatgpt_json(
             raise typer.BadParameter(str(exc)) from exc
     typer.echo(
         f"ChatGPT export imported offline: {stats.created} new, {stats.updated} updated, "
-        f"{stats.unchanged} unchanged conversations; {stats.messages} messages written."
+        f"{stats.unchanged} unchanged conversations; {stats.messages} messages written; "
+        f"{stats.skipped} empty/non-text conversations skipped."
     )
 
 

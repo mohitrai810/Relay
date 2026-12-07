@@ -38,6 +38,7 @@ class ExportImportStats:
     updated: int
     unchanged: int
     messages: int
+    skipped: int = 0
 
 
 def _message_text(content: object) -> tuple[str, int]:
@@ -103,7 +104,7 @@ def _conversation_path(conversation: dict, mapping: dict) -> list[tuple[str, dic
     return list(reversed(reverse_path))
 
 
-def _parse_conversation(raw: object) -> ParsedExportConversation:
+def _parse_conversation(raw: object) -> ParsedExportConversation | None:
     if not isinstance(raw, dict):
         raise ChatGPTExportError("Each exported conversation must be an object.")
     provider_id = raw.get("id")
@@ -162,7 +163,7 @@ def _parse_conversation(raw: object) -> ParsedExportConversation:
         )
 
     if not messages:
-        raise ChatGPTExportError(f"Conversation {provider_id!r} has no supported text messages.")
+        return None
 
     title = raw.get("title")
     title = title.strip()[:500] if isinstance(title, str) and title.strip() else None
@@ -188,8 +189,10 @@ def _parse_conversation(raw: object) -> ParsedExportConversation:
     return ParsedExportConversation(provider_id, title, normalized, content_hash)
 
 
-def parse_chatgpt_export(data: bytes) -> tuple[ParsedExportConversation, ...]:
-    """Parse ChatGPT export JSON, selecting each conversation's current branch."""
+def _parse_export_data(
+    data: bytes,
+) -> tuple[tuple[ParsedExportConversation, ...], int]:
+    """Parse conversations and count entries with no supported text messages."""
     if len(data) > MAX_EXPORT_BYTES:
         raise ChatGPTExportError("Export exceeds the 100 MiB import limit.")
     try:
@@ -202,26 +205,28 @@ def parse_chatgpt_export(data: bytes) -> tuple[ParsedExportConversation, ...]:
         raise ChatGPTExportError("Expected a conversations.json array or an object with a conversations array.")
     if len(conversations) > MAX_CONVERSATIONS:
         raise ChatGPTExportError("Export exceeds the 5,000 conversation limit.")
-    parsed = tuple(_parse_conversation(item) for item in conversations)
-    if not parsed:
+    parsed_items = tuple(_parse_conversation(item) for item in conversations)
+    parsed = tuple(item for item in parsed_items if item is not None)
+    if not parsed_items:
         raise ChatGPTExportError("Export contains no conversations.")
+    return parsed, len(parsed_items) - len(parsed)
+
+
+def parse_chatgpt_export(data: bytes) -> tuple[ParsedExportConversation, ...]:
+    """Parse ChatGPT export JSON, selecting each conversation's current branch."""
+    parsed, _skipped = _parse_export_data(data)
+    if not parsed:
+        raise ChatGPTExportError("Export contains no conversations with supported text messages.")
     return parsed
 
 
-def import_chatgpt_export(
-    path: Path, session: Session, project: Project
+def _persist_parsed_export(
+    parsed_conversations: tuple[ParsedExportConversation, ...],
+    session: Session,
+    project: Project,
+    *,
+    skipped: int = 0,
 ) -> ExportImportStats:
-    """Import a selected local export without network access or raw archive storage."""
-    try:
-        if not path.is_file():
-            raise ChatGPTExportError("Export path must point to a local file.")
-        if path.stat().st_size > MAX_EXPORT_BYTES:
-            raise ChatGPTExportError("Export exceeds the 100 MiB import limit.")
-        data = path.read_bytes()
-    except OSError as exc:
-        raise ChatGPTExportError(f"Could not read export file: {exc}") from exc
-
-    parsed_conversations = parse_chatgpt_export(data)
     created = updated = unchanged = imported_messages = 0
     for parsed in parsed_conversations:
         source_url = f"chatgpt-export://conversation/{quote(parsed.provider_id, safe='')}"
@@ -259,4 +264,56 @@ def import_chatgpt_export(
         else:
             unchanged += 1
 
-    return ExportImportStats(created, updated, unchanged, imported_messages)
+    return ExportImportStats(created, updated, unchanged, imported_messages, skipped)
+
+
+def import_chatgpt_export(
+    path: Path, session: Session, project: Project
+) -> ExportImportStats:
+    """Import one JSON file or extracted ChatGPT export folder, fully offline."""
+    skipped = 0
+    try:
+        if path.is_dir():
+            root = path.resolve(strict=True)
+            files = sorted(path.glob("conversations*.json"))
+            if not files:
+                raise ChatGPTExportError(
+                    "Export folder has no conversations*.json files. Select the extracted ChatGPT export folder."
+                )
+            total_bytes = 0
+            parsed: list[ParsedExportConversation] = []
+            skipped = 0
+            for shard in files:
+                resolved = shard.resolve(strict=True)
+                if resolved.parent != root or not resolved.is_file():
+                    raise ChatGPTExportError(
+                        "Export conversation shards must be regular files directly inside the selected folder."
+                    )
+                size = resolved.stat().st_size
+                total_bytes += size
+                if total_bytes > MAX_EXPORT_BYTES:
+                    raise ChatGPTExportError("Export exceeds the 100 MiB import limit.")
+                shard_conversations, shard_skipped = _parse_export_data(resolved.read_bytes())
+                parsed.extend(shard_conversations)
+                skipped += shard_skipped
+                if len(parsed) > MAX_CONVERSATIONS:
+                    raise ChatGPTExportError("Export exceeds the 5,000 conversation limit.")
+            parsed_conversations = tuple(parsed)
+        else:
+            if not path.is_file():
+                raise ChatGPTExportError("Export path must point to a local JSON file or export folder.")
+            if path.stat().st_size > MAX_EXPORT_BYTES:
+                raise ChatGPTExportError("Export exceeds the 100 MiB import limit.")
+            parsed_conversations, skipped = _parse_export_data(path.read_bytes())
+        if not parsed_conversations:
+            raise ChatGPTExportError(
+                "Export contains no conversations with supported text messages."
+            )
+    except ChatGPTExportError:
+        raise
+    except OSError as exc:
+        raise ChatGPTExportError(f"Could not read export file or folder: {exc}") from exc
+
+    return _persist_parsed_export(
+        parsed_conversations, session, project, skipped=skipped
+    )

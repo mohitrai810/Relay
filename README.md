@@ -148,6 +148,7 @@ relay source fetch --project Migrato
 relay source parse --project Migrato
 relay source import --project Migrato
 relay conversation import-chatgpt-json C:\path\to\conversations.json --project Migrato
+relay conversation import-chatgpt-json C:\path\to\extracted-chatgpt-export --project Migrato
 relay conversation import-chatgpt-transcript C:\path\to\copied-transcript.txt --source-url "https://chatgpt.com/share/example" --project Migrato
 relay conversation list --project Migrato
 relay conversation search "rollback backup" --project Migrato
@@ -265,6 +266,10 @@ When direct shared-page retrieval does not expose a transcript, the offline
 ChatGPT JSON export importer can be used as a fallback. It reads only the path
 you provide, stores normalized messages locally, follows the export's
 `current_node` branch, and does not upload or retain the raw export file.
+You can pass a single conversations JSON file or the extracted export folder;
+Relay imports `conversations*.json` shards in filename order within the same
+database transaction. Empty or non-text-only conversations are skipped and
+counted in the import result; malformed conversation data aborts the import.
 
 Handoffs include accepted constraints and decisions first, then accepted items
 ranked by local BM25 relevance to the task. Proposed and rejected items are

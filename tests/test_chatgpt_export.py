@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -43,6 +44,33 @@ def test_export_parser_rejects_ambiguous_branch_without_current_node():
         parse_chatgpt_export(data.encode("utf-8"))
 
 
+def test_export_parser_skips_conversations_without_supported_text():
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    payload.append(
+        {
+            "id": "empty-conversation",
+            "title": "",
+            "current_node": "empty-node",
+            "mapping": {
+                "empty-node": {
+                    "parent": None,
+                    "children": [],
+                    "message": {
+                        "id": "empty-message",
+                        "author": {"role": "user"},
+                        "content": {"content_type": "text", "parts": []},
+                    },
+                }
+            },
+        }
+    )
+
+    parsed = parse_chatgpt_export(json.dumps(payload).encode("utf-8"))
+
+    assert len(parsed) == 1
+    assert parsed[0].provider_id == "conv-123"
+
+
 def test_export_import_is_idempotent_and_updates_changed_conversations(tmp_path):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -78,6 +106,59 @@ def test_export_import_is_idempotent_and_updates_changed_conversations(tmp_path)
         )
         assert "two checks" in final_message.content
     engine.dispose()
+
+
+def test_export_folder_imports_shards_atomically_and_is_idempotent(tmp_path):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    folder = tmp_path / "chatgpt-export"
+    folder.mkdir()
+    first_payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    second_payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    second_payload[0]["id"] = "conv-456"
+    (folder / "conversations-000.json").write_text(
+        json.dumps(first_payload), encoding="utf-8"
+    )
+    (folder / "conversations-001.json").write_text(
+        json.dumps(second_payload), encoding="utf-8"
+    )
+    (folder / "conversation_summaries.json").write_text("{}", encoding="utf-8")
+
+    with Session(engine) as session:
+        project = Project(name="Export folder test")
+        session.add(project)
+        session.flush()
+
+        first = import_chatgpt_export(folder, session, project)
+        session.commit()
+        assert (first.created, first.updated, first.unchanged, first.messages, first.skipped) == (
+            2, 0, 0, 6, 0
+        )
+        assert session.scalar(select(func.count()).select_from(Conversation)) == 2
+
+        repeated = import_chatgpt_export(folder, session, project)
+        session.commit()
+        assert (repeated.created, repeated.updated, repeated.unchanged, repeated.messages, repeated.skipped) == (
+            0, 0, 2, 0, 0
+        )
+    engine.dispose()
+
+
+def test_export_folder_cli_accepts_extracted_export_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    runner = CliRunner()
+    folder = tmp_path / "export"
+    folder.mkdir()
+    (folder / "conversations-000.json").write_bytes(FIXTURE.read_bytes())
+
+    assert runner.invoke(app, ["project", "create", "Export Folder CLI"]).exit_code == 0
+    result = runner.invoke(
+        app,
+        ["conversation", "import-chatgpt-json", str(folder), "--project", "Export Folder CLI"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "1 new, 0 updated, 0 unchanged conversations; 3 messages written; 0 empty/non-text conversations skipped" in result.output
 
 
 def test_export_import_cli_runs_offline_and_is_repeatable(tmp_path, monkeypatch):
