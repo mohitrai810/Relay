@@ -41,6 +41,26 @@ from relay.models import (
     RepositoryTestResult,
     SourceSnapshot,
 )
+
+
+def _configure_console_encoding() -> None:
+    """Keep Windows legacy consoles from crashing on Unicode project text."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
+_configure_console_encoding()
+
+
+def _echo_user_text(value: str) -> None:
+    """Write user supplied text without failing on a legacy console encoding."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    typer.echo(value.encode(encoding, errors="replace").decode(encoding))
 from relay.temporal import evidence_timing, timestamp_label
 from relay.repository import (
     RepositoryInspectionError,
@@ -795,9 +815,9 @@ def list_memory(
             if item.evidence_message_id:
                 evidence_message = session.get(ConversationMessage, item.evidence_message_id)
                 speaker = f" ({evidence_message.role})" if evidence_message else ""
-                typer.echo(f"  Evidence message{speaker}: {item.evidence_message_id}")
+                _echo_user_text(f"  Evidence message{speaker}: {item.evidence_message_id}")
                 timing = evidence_timing(session, item)
-                typer.echo(
+                _echo_user_text(
                     f"  Source message time: {timestamp_label(timing.message_at)}; "
                     f"imported into Relay: {timestamp_label(timing.imported_at)}"
                 )
@@ -1252,8 +1272,11 @@ def create_handoff(
     ),
     output: Path | None = typer.Option(None, "--output", help="Write Markdown to this path."),
     force: bool = typer.Option(False, "--force", help="Replace an existing output file."),
+    provider: str | None = typer.Option(None, "--provider", help="Optional synthesis provider: openrouter, openai, or huggingface."),
+    model: str = typer.Option("", "--model", help="Synthesis model; OpenRouter defaults to openrouter/free."),
+    confirm_external: bool = typer.Option(False, "--confirm-external", help="Confirm sending project evidence to the selected model provider."),
 ):
-    """Compile a task-specific handoff from accepted project memory."""
+    """Compile a deterministic handoff or synthesize one with an explicit LLM."""
     if output is not None and output.exists() and not force:
         raise typer.BadParameter(
             f"Output file already exists: {output}. Choose another path or pass --force."
@@ -1265,7 +1288,17 @@ def create_handoff(
         if target is None:
             raise typer.BadParameter(f"No project named or identified as '{project}'.")
         try:
-            result = compile_handoff(session, target, task, budget, tokenizer)
+            token = ""
+            if provider:
+                if provider not in {"openrouter", "openai", "huggingface"}:
+                    raise typer.BadParameter("Provider must be openrouter, openai, or huggingface.")
+                if not confirm_external:
+                    raise typer.BadParameter("LLM synthesis sends task evidence externally; rerun with --confirm-external.")
+                token_name = {"openrouter":"OPENROUTER_API_KEY","openai":"OPENAI_API_KEY","huggingface":"HF_TOKEN"}[provider]
+                token = os.environ.get(token_name, "").strip()
+                if not token: raise typer.BadParameter(f"Set {token_name} locally.")
+                model = model.strip() or ("openrouter/free" if provider == "openrouter" else "")
+            result = compile_handoff(session, target, task, budget, tokenizer, provider, model, token)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 

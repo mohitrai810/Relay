@@ -1,4 +1,5 @@
 import pytest
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from sqlalchemy import create_engine
@@ -430,6 +431,53 @@ def test_handoff_displays_separate_states_and_their_evidence(compiler_db):
     assert "Implementation evidence: src/rollback.py" in result.markdown
     assert "Validation evidence: pytest run 42" in result.markdown
     assert "Relay does not independently verify referenced evidence" in result.markdown
+
+
+def test_llm_handoff_synthesizes_and_keeps_only_known_citations(compiler_db, monkeypatch):
+    session, project = compiler_db
+    source = ConversationSource(
+        project_id=project.id, platform="chatgpt",
+        source_url="https://chatgpt.com/share/llm-handoff-test",
+    )
+    session.add(source)
+    session.flush()
+    conversation = Conversation(source_id=source.id, content_hash="a" * 64, title="Rollback discussion")
+    session.add(conversation)
+    session.flush()
+    message = ConversationMessage(
+        conversation_id=conversation.id, role="user",
+        content="The retry deleted the original backup. Never delete source backups during retry.",
+        sequence=0,
+    )
+    session.add(message)
+    session.flush()
+    response = {
+        "project_goal": "Make rollback retries safe.",
+        "current_decisions": [
+            {"text": "Keep source backups during retries.", "message_ids": [message.id]},
+            {"text": "Invented decision.", "message_ids": ["not-a-real-message"]},
+        ],
+        "prior_failures": [{"text": "Retry deleted the backup.", "message_ids": [message.id]}],
+        "code_observations": [], "validation": [],
+        "next_steps": ["Inspect retry implementation."],
+        "unknowns": ["Whether the fix is implemented."],
+    }
+    monkeypatch.setattr(
+        "relay.llm_extraction._complete_chat",
+        lambda *args, **kwargs: json.dumps(response),
+    )
+
+    result = compile_handoff(
+        session, project, "Fix rollback retry", budget=4000,
+        provider="openrouter", model="test/model:free", token="test-token",
+    )
+
+    assert "Make rollback retries safe." in result.markdown
+    assert "Keep source backups during retries." in result.markdown
+    assert "Retry deleted the backup." in result.markdown
+    assert "Invented decision" not in result.markdown
+    assert "Observed code" in result.markdown
+    assert "Whether the fix is implemented." in result.markdown
 
 
 def test_handoff_cli_writes_without_silently_overwriting(tmp_path, monkeypatch):
