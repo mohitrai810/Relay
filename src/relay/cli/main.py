@@ -877,7 +877,12 @@ def extract_memory(
             f"Proposed {len(proposals)} memory item(s); none were accepted automatically."
         )
         for item in proposals:
-            typer.echo(f"{item.kind} [{item.id}]: {item.content}")
+            # Windows PowerShell may expose a CP1252 stdout. Proposal text is
+            # user data and can contain Unicode punctuation; never let display
+            # encoding turn a successful extraction into a CLI failure.
+            line = f"{item.kind} [{item.id}]: {item.content}"
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            typer.echo(line.encode(encoding, errors="replace").decode(encoding))
 
 
 @memory_app.command("extract-llm")
