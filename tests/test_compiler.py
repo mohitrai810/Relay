@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from relay.cli.main import app
-from relay.compiler import compile_handoff
+from relay.compiler import compile_handoff, _retrieve_conversation_evidence
 from relay.database import Base
 from relay.memory import (
     create_assertion,
@@ -451,33 +451,165 @@ def test_llm_handoff_synthesizes_and_keeps_only_known_citations(compiler_db, mon
     )
     session.add(message)
     session.flush()
+    accepted_memory = create_assertion(
+        session, project, kind="constraint",
+        content="Never remove verified rollback backups.", origin="user",
+    )
     response = {
         "project_goal": "Make rollback retries safe.",
         "current_decisions": [
-            {"text": "Keep source backups during retries.", "message_ids": [message.id]},
-            {"text": "Invented decision.", "message_ids": ["not-a-real-message"]},
+            {"text": "Keep source backups during retries.", "citations": [
+                {"source_type": "conversation_message", "source_id": message.id, "quote": "Never delete source backups during retry."}
+            ]},
+            {"text": "Preserve verified rollback backups.", "citations": [
+                {"source_type": "accepted_memory", "source_id": accepted_memory.id, "quote": "Never remove verified rollback backups."}
+            ]},
         ],
-        "prior_failures": [{"text": "Retry deleted the backup.", "message_ids": [message.id]}],
+        "prior_failures": [{"text": "Retry deleted the backup.", "citations": [
+            {"source_type": "conversation_message", "source_id": message.id, "quote": "The retry deleted the original backup."}
+        ]}],
         "code_observations": [], "validation": [],
         "next_steps": ["Inspect retry implementation."],
         "unknowns": ["Whether the fix is implemented."],
     }
+    malformed = json.loads(json.dumps(response))
+    malformed["current_decisions"][0]["citations"][0]["quote"] = "fabricated quote"
+    replies = iter([json.dumps(malformed), json.dumps(response)])
+    call_count = 0
+
+    def mock_completion(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return next(replies)
+
     monkeypatch.setattr(
         "relay.llm_extraction._complete_chat",
-        lambda *args, **kwargs: json.dumps(response),
+        mock_completion,
     )
 
     result = compile_handoff(
-        session, project, "Fix rollback retry", budget=4000,
+            session, project, "Fix retry backup", budget=4000,
         provider="openrouter", model="test/model:free", token="test-token",
     )
 
     assert "Make rollback retries safe." in result.markdown
     assert "Keep source backups during retries." in result.markdown
+    assert "accepted constraint memory" in result.markdown
     assert "Retry deleted the backup." in result.markdown
-    assert "Invented decision" not in result.markdown
+    assert "exact quote: ‘Never delete source backups during retry.’" in result.markdown
+    assert "Rollback discussion, user turn 1" in result.markdown
     assert "Observed code" in result.markdown
     assert "Whether the fix is implemented." in result.markdown
+    assert call_count == 2
+
+
+def test_llm_handoff_fails_closed_on_schema_alias_after_repair(compiler_db, monkeypatch):
+    session, project = compiler_db
+    malformed = json.dumps({
+        "goal": "A model alias must not be accepted as a valid schema.",
+        "decisions": [], "failures": [], "observed_code": [], "tests": [],
+        "actions": [], "open_questions": [],
+    })
+    calls = 0
+
+    def mock_completion(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return malformed
+
+    monkeypatch.setattr("relay.llm_extraction._complete_chat", mock_completion)
+    with pytest.raises(ValueError, match="strict evidence validation after one repair retry"):
+        compile_handoff(
+            session, project, "Implement backup validation", budget=4000,
+            provider="openrouter", model="test/model:free", token="test-token",
+        )
+    assert calls == 2
+
+
+def test_llm_evidence_retrieval_finds_late_relevant_chat_and_keeps_neighbors(compiler_db):
+    session, project = compiler_db
+    source = ConversationSource(
+        project_id=project.id, platform="chatgpt",
+        source_url="https://chatgpt.com/share/old-unrelated",
+    )
+    session.add(source)
+    session.flush()
+    older = Conversation(
+        source_id=source.id, content_hash="b" * 64, title="Unrelated early import"
+    )
+    session.add(older)
+    session.flush()
+    session.add_all([
+        ConversationMessage(
+            conversation_id=older.id, role="user", sequence=index,
+            content=f"Discussion of dashboard color palettes item {index}.",
+        )
+        for index in range(175)
+    ])
+
+    source2 = ConversationSource(
+        project_id=project.id, platform="chatgpt",
+        source_url="https://chatgpt.com/share/retry-relevant",
+    )
+    session.add(source2)
+    session.flush()
+    relevant = Conversation(
+        source_id=source2.id, content_hash="c" * 64, title="Retry backup failure"
+    )
+    session.add(relevant)
+    session.flush()
+    context = ConversationMessage(
+        conversation_id=relevant.id, role="assistant", sequence=0,
+        content="I will inspect the retry path and backup lifecycle first.",
+    )
+    target = ConversationMessage(
+        conversation_id=relevant.id, role="user", sequence=1,
+        content="The retry rollback deleted the original backup and lost customer data.",
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    followup = ConversationMessage(
+        conversation_id=relevant.id, role="assistant", sequence=2,
+        content="Keep the source backup until restore verification succeeds.",
+    )
+    session.add_all([context, target, followup])
+    session.flush()
+
+    other_project = Project(name="Other retrieval project")
+    session.add(other_project)
+    session.flush()
+    other_source = ConversationSource(
+        project_id=other_project.id, platform="chatgpt",
+        source_url="https://chatgpt.com/share/other-project",
+    )
+    session.add(other_source)
+    session.flush()
+    other_conversation = Conversation(
+        source_id=other_source.id, content_hash="d" * 64, title="Other project retry"
+    )
+    session.add(other_conversation)
+    session.flush()
+    other_message = ConversationMessage(
+        conversation_id=other_conversation.id, role="user", sequence=0,
+        content="The retry backup rollback lost data.",
+    )
+    session.add(other_message)
+    session.flush()
+
+    evidence = _retrieve_conversation_evidence(
+        session, project, {"retry", "rollback", "backup", "data"}
+    )
+
+    evidence_by_id = {item["message_id"]: item for item in evidence}
+    assert target.id in evidence_by_id
+    assert context.id in evidence_by_id
+    assert followup.id in evidence_by_id
+    assert not any("dashboard color palettes" in item["text"] for item in evidence)
+    assert other_message.id not in evidence_by_id
+    assert evidence_by_id[target.id]["source_message_time"] == "2026-12-01T00:00:00Z"
+    assert evidence_by_id[target.id]["source_time_quality"] == "provider_timestamp"
+    assert evidence_by_id[target.id]["relay_imported_at"] != "unknown"
+    assert evidence_by_id[context.id]["source_time_quality"] == "unknown"
+    assert evidence_by_id[target.id]["source_url"] == "https://chatgpt.com/share/retry-relevant"
 
 
 def test_handoff_cli_writes_without_silently_overwriting(tmp_path, monkeypatch):
