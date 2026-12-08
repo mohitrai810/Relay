@@ -785,7 +785,9 @@ def list_memory(
             typer.echo(f"No memory items for {target.name}.")
             return
         for item in assertions:
-            typer.echo(f"{item.kind} [{item.status}] {item.content}")
+            line = f"{item.kind} [{item.status}] {item.content}"
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            typer.echo(line.encode(encoding, errors="replace").decode(encoding))
             typer.echo(f"  ID: {item.id}; origin: {item.origin}; confirmed: {item.user_confirmed}")
             typer.echo(
                 f"  Implementation: {item.implementation_state}; validation: {item.validation_state}"
