@@ -42,6 +42,12 @@ class _MessageHTMLParser(HTMLParser):
                 self.og_title = attributes.get("content")
 
         role = (attributes.get("data-message-author-role") or "").lower()
+        # Browser-saved rendered ChatGPT pages use these stable message markers
+        # even when the server response contains only the application shell.
+        if role not in {"user", "assistant"}:
+            testid = (attributes.get("data-testid") or "").lower()
+            if testid in {"user-message", "assistant-message"}:
+                role = testid.removesuffix("-message")
         if role in {"user", "assistant"}:
             if self.active is not None:
                 self._finish_message()
@@ -117,7 +123,11 @@ class _MessageHTMLParser(HTMLParser):
                     sequence=len(self.messages),
                     provider_message_id=active["provider_id"],
                     parent_provider_message_id=active["parent_id"],
-                    metadata={"extraction": "data-message-author-role"},
+                    metadata={
+                        "extraction": "data-message-author-role"
+                        if active["provider_id"] is not None
+                        else "data-testid-rendered-message",
+                    },
                 )
             )
         self.active = None

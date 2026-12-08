@@ -38,3 +38,19 @@ def test_metadata_only_share_page_has_actionable_diagnostic():
     assert "page metadata" in str(error.value)
     assert "does not execute page scripts" in str(error.value)
     assert "local export JSON" in str(error.value)
+
+
+def test_parses_browser_saved_rendered_message_markers():
+    page = b"""
+    <html><head><title>Shared chat</title></head><body>
+      <nav>Unrelated navigation</nav>
+      <div data-testid="user-message"><p>Keep the CSV input unchanged.</p></div>
+      <div data-testid="assistant-message"><p>Use a preview before writing output.</p></div>
+    </body></html>
+    """
+
+    conversation = parse_chatgpt_share_page(page)
+
+    assert [message.role for message in conversation.messages] == ["user", "assistant"]
+    assert conversation.messages[0].content == "Keep the CSV input unchanged."
+    assert conversation.messages[1].content == "Use a preview before writing output."
