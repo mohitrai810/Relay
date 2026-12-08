@@ -5,6 +5,13 @@ import pytest
 from relay.provider_parsers.chatgpt import ChatGPTParseError, parse_chatgpt_share_page
 
 
+def test_chatgpt_backend_share_json_is_normalized():
+    body = b'''{"title":"API share","linear_conversation":[{"message":{"id":"u1","author":{"role":"user"},"content":{"parts":["Hello"]}}},{"message":{"id":"a1","author":{"role":"assistant"},"content":{"parts":["Hi there"]}}}]}'''
+    conversation = parse_chatgpt_share_page(body)
+    assert conversation.title == "API share"
+    assert [(m.role, m.content) for m in conversation.messages] == [("user", "Hello"), ("assistant", "Hi there")]
+
+
 FIXTURE = Path(__file__).parent / "fixtures" / "chatgpt_share_synthetic.html"
 
 

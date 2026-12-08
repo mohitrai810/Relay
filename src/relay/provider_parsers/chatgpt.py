@@ -1,6 +1,7 @@
 """Best-effort parser for server-rendered ChatGPT share-page message nodes."""
 
 from html.parser import HTMLParser
+import json
 import re
 
 from relay.normalization import NormalizedConversation, NormalizedMessage
@@ -140,6 +141,9 @@ def parse_chatgpt_share_page(body: bytes) -> NormalizedConversation:
     from arbitrary page content. Client-rendered pages without these nodes fail
     with a clear error and need a provider-specific adapter update.
     """
+    stripped = body.lstrip()
+    if stripped.startswith(b"{"):
+        return _parse_chatgpt_share_json(stripped)
     parser = _MessageHTMLParser()
     parser.feed(body.decode("utf-8-sig", errors="replace"))
     parser.close()
@@ -157,3 +161,38 @@ def parse_chatgpt_share_page(body: bytes) -> NormalizedConversation:
     if title.lower() in {"chatgpt", "chatgpt - openai"}:
         title = ""
     return NormalizedConversation(title=title or None, messages=tuple(parser.messages))
+
+
+def _parse_chatgpt_share_json(body: bytes) -> NormalizedConversation:
+    """Parse the public ``backend-api/share/<id>`` response."""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ChatGPTParseError("ChatGPT share endpoint returned invalid JSON.") from exc
+    nodes = payload.get("linear_conversation") or list((payload.get("mapping") or {}).values())
+    messages = []
+    for node in nodes:
+        message = node.get("message") if isinstance(node, dict) else None
+        if not message or not message.get("content"):
+            continue
+        role = (message.get("author") or {}).get("role")
+        if role not in {"user", "assistant"}:
+            continue
+        content = message.get("content") or {}
+        parts = content.get("parts") or []
+        text_parts = [part for part in parts if isinstance(part, str) and part.strip()]
+        if not text_parts and isinstance(content.get("text"), str):
+            text_parts = [content["text"]]
+        text = "\n\n".join(text_parts).strip()
+        if not text:
+            continue
+        messages.append(NormalizedMessage(
+            role=role,
+            content=text,
+            sequence=len(messages),
+            provider_message_id=message.get("id"),
+            metadata={"extraction": "chatgpt-backend-api-share"},
+        ))
+    if not messages:
+        raise ChatGPTParseError("ChatGPT share endpoint returned no visible messages.")
+    return NormalizedConversation(title=(payload.get("title") or None), messages=tuple(messages))
