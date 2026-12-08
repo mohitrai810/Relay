@@ -8,11 +8,14 @@ import socket
 import ssl
 import time
 from urllib.parse import urlsplit
+import re
 
 from relay.sources import detect_source_url
 
 
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+# Public ChatGPT share JSON can be substantially larger than the HTML shell.
+# Keep a bounded cap while allowing large, legitimate conversations.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 CONNECT_TIMEOUT_SECONDS = 10
 TOTAL_TIMEOUT_SECONDS = 30
 
@@ -108,7 +111,14 @@ def fetch_shared_page(url: str) -> FetchedPage:
         timeout=CONNECT_TIMEOUT_SECONDS,
         context=context,
     )
-    request_target = parsed.path or "/"
+    # ChatGPT's public share page is now a client shell. Its own public share
+    # endpoint returns the conversation as ordinary JSON, so prefer it while
+    # retaining the HTML path for older deployments/providers.
+    chatgpt_match = re.match(r"^/share/([A-Za-z0-9-]+)$", parsed.path or "")
+    is_chatgpt = host in {"chatgpt.com", "www.chatgpt.com", "chat.openai.com"} and chatgpt_match
+    request_target = (
+        f"/backend-api/share/{chatgpt_match.group(1)}" if is_chatgpt else (parsed.path or "/")
+    )
     if parsed.query:
         request_target += f"?{parsed.query}"
 
@@ -120,7 +130,7 @@ def fetch_shared_page(url: str) -> FetchedPage:
             headers={
                 "Host": host,
                 "User-Agent": "Relay/0.1 (public share retrieval)",
-                "Accept": "text/html,application/xhtml+xml",
+                "Accept": "application/json,text/html,application/xhtml+xml",
                 "Accept-Encoding": "identity",
                 "Connection": "close",
             },
@@ -132,14 +142,17 @@ def fetch_shared_page(url: str) -> FetchedPage:
             raise FetchError(f"Provider returned HTTP {response.status} {response.reason}.")
 
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type not in {"text/html", "application/xhtml+xml"}:
-            raise FetchError(f"Expected an HTML share page, received '{content_type or 'unknown'}'.")
+        allowed_types = {"text/html", "application/xhtml+xml"}
+        if is_chatgpt:
+            allowed_types |= {"application/json", "text/json"}
+        if content_type not in allowed_types:
+            raise FetchError(f"Expected a share document, received '{content_type or 'unknown'}'.")
 
         length = response.getheader("Content-Length")
         if length:
             try:
                 if int(length) > MAX_RESPONSE_BYTES:
-                    raise FetchError("Share page exceeds Relay's 2 MiB response limit.")
+                    raise FetchError("Share response exceeds Relay's 8 MiB response limit.")
             except ValueError as exc:
                 raise FetchError("Provider returned an invalid Content-Length header.") from exc
 
@@ -156,7 +169,7 @@ def fetch_shared_page(url: str) -> FetchedPage:
                 break
             size += len(chunk)
             if size > MAX_RESPONSE_BYTES:
-                raise FetchError("Share page exceeds Relay's 2 MiB response limit.")
+                raise FetchError("Share response exceeds Relay's 8 MiB response limit.")
             chunks.append(chunk)
 
         return FetchedPage(200, content_type, b"".join(chunks))
