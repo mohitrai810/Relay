@@ -279,6 +279,25 @@ def _repository_excerpt_blocks(
     return blocks, len(excerpts) - len(blocks)
 
 
+def _conversation_context(session: Session, project: Project) -> str:
+    """Summarize imported conversations so handoffs remain useful before review."""
+    rows = session.execute(
+        select(Conversation, ConversationSource.source_url)
+        .join(ConversationSource, Conversation.source_id == ConversationSource.id)
+        .where(ConversationSource.project_id == project.id)
+        .order_by(Conversation.imported_at.desc())
+    ).all()
+    if not rows:
+        return "## Imported conversation context\n\nNo conversations have been imported.\n\n"
+    lines = ["## Imported conversation context", "", "Imported conversations are source context, not automatically accepted decisions:"]
+    for conversation, source_url in rows[:20]:
+        count = session.scalar(select(func.count()).select_from(ConversationMessage).where(ConversationMessage.conversation_id == conversation.id)) or 0
+        title = _escape_markdown(conversation.title or "Untitled conversation")
+        url = quote(source_url, safe=":/?&=#%._-")
+        lines.append(f"- [{title}]({url}) — {count} parsed message(s)")
+    return "\n".join(lines) + "\n\n"
+
+
 def compile_handoff(
     session: Session,
     project: Project,
@@ -318,6 +337,7 @@ def compile_handoff(
 
     task_terms = _terms(task)
     repository_evidence = _repository_evidence(session, project, task_terms)
+    conversation_context = _conversation_context(session, project)
     mandatory = [item for item in assertions if item.kind in {"constraint", "decision"}]
     others = [item for item in assertions if item.kind not in {"constraint", "decision"}]
     relevance_scores = _bm25_scores(
@@ -356,7 +376,7 @@ def compile_handoff(
     selected: list[ProjectAssertion] = []
     selected_text = ""
     fixed = f"# Handoff: {project.name}\n\n## Task\n\n{task}\n\n"
-    reserve = count_tokens(fixed + repository_evidence) + 35
+    reserve = count_tokens(fixed + conversation_context + repository_evidence) + 35
     available = max(0, budget - reserve)
 
     for item in mandatory:
@@ -411,6 +431,7 @@ def compile_handoff(
     else:
         sections.append("No other accepted memory matched this task.\n\n")
     sections.append(repository_evidence + "\n")
+    sections.append(conversation_context)
     if selected_excerpt_text:
         sections.append(selected_excerpt_text)
     sections.append(
