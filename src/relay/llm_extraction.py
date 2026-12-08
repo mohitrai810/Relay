@@ -305,7 +305,7 @@ def _choose_hf_free_provider(model: str, token: str) -> str:
     return free_providers[0]
 
 
-def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> str:
+def _complete_chat(provider: str, model: str, token: str, user_payload: str, *, system_prompt: str | None = None, schema: dict | None = None, schema_name: str = "relay_memory_items") -> str:
     if provider == "openai":
         endpoint = "https://api.openai.com/v1/chat/completions"
         selected_model = model
@@ -326,7 +326,7 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
         payload={
             "model": selected_model,
             "messages": [
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt or _SYSTEM_PROMPT},
                 {"role": "user", "content": user_payload},
             ],
             "temperature": 0,
@@ -338,16 +338,20 @@ def _complete_chat(provider: str, model: str, token: str, user_payload: str) -> 
                 if provider == "openrouter"
                 else {"max_tokens": 1600}
             ),
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "relay_memory_items",
-                    "strict": True,
-                    "schema": _OUTPUT_SCHEMA,
-                },
-            },
+            "response_format": (
+                {"type": "json_object"}
+                if provider == "openrouter" and selected_model.startswith("google/gemma-")
+                else {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema_name,
+                        "strict": True,
+                        "schema": schema or _OUTPUT_SCHEMA,
+                    },
+                }
+            ),
             **({"plugins": [{"id": "response-healing"}]} if provider == "openrouter" else {}),
-            **({"provider": {"require_parameters": True}} if provider == "openrouter" else {}),
+            **({"provider": {"require_parameters": True}} if provider == "openrouter" and not selected_model.startswith("google/gemma-") else {}),
         },
     )
     choices = response.get("choices")
